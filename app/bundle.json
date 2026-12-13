@@ -1,0 +1,95 @@
+{
+  "version": "158.0.8127.107-1.1",
+  "source": "https://github.com/ungoogled-software/ungoogled-chromium-windows/releases/download/158.0.8127.107-1.1/ungoogled-chromium_158.0.8127.107-1.1_windows_x64.zip",
+  "archiveSha256": "962185d5444fd0fa852b0d4ccbf1773a55c1797394621c087c85464cfc7b3cb4",
+  "files": {
+    "ungoogled-chromium/chrome.exe": [
+      4094464,
+      "8fd888198567263eeadd2374fc25e79bfd36b621c3cac4d8e3aa34e3aa7efc0e"
+    ],
+    "ungoogled-chromium/chrome.dll": [
+      308944384,
+      "df014d88cdd1c30fffd67a19410a7af72f3a06f4737485564a2316b4dce20613"
+    ],
+    "ungoogled-chromium/chrome_elf.dll": [
+      2799104,
+      "6dc2bd46b06d8e1c135677dba213a624e60f39dc2021b9ee479503b7675909f3"
+    ],
+    "ungoogled-chromium/chrome_wer.dll": [
+      110592,
+      "355c5b4ae870cb12057df31e16ece03cba1e95237a8286755f78536a48e2d48f"
+    ],
+    "ungoogled-chromium/158.0.8127.107.manifest": [
+      228,
+      "aa285bed4c38203c5143dd9fca4338a55ac3276140f1d8f31376a22fb9b348c8"
+    ],
+    "ungoogled-chromium/chrome_100_percent.pak": [
+      561108,
+      "a41791cd1c829fe216fb82e290e026b5a62194fa0a324e9d9d985bf79ce6d1bc"
+    ],
+    "ungoogled-chromium/chrome_200_percent.pak": [
+      905070,
+      "33dbd152c78643e3d5b0cc7f6145691d05260526c42e3db706ec71b2eb1b3890"
+    ],
+    "ungoogled-chromium/First Run": [
+      8,
+      "839adbaaca1c43dd4575c502ada96ebb4651f1a69b6fc5e42679beb47584181e"
+    ],
+    "ungoogled-chromium/icudtl.dat": [
+      10824576,
+      "e1ed8f674bb8449731b79cae956042da59f9ecbd37c8d3f86586a22b4836e5b2"
+    ],
+    "ungoogled-chromium/v8_context_snapshot.bin": [
+      710552,
+      "63964d75191728125efd1cbe167e29c8ff1120480b75c63b99e8d987d8de45b3"
+    ],
+    "ungoogled-chromium/locales/en-US.pak": [
+      523967,
+      "7d5a69aa9fdef5f27bb197723cb5c4d27c4be15288de60ace16f8ca006197dbb"
+    ],
+    "ungoogled-chromium/resources.pak": [
+      26198194,
+      "7d9ec5044797052fb6e2df6e920f9b1a3c35664d4ba4844bf174bbec97041557"
+    ],
+    "ungoogled-chromium/d3dcompiler_47.dll": [
+      4753904,
+      "3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914"
+    ],
+    "ungoogled-chromium/libEGL.dll": [
+      448512,
+      "4f855afd4595fc979ee19080da02565d3caa086436b23687703b34f689cb4465"
+    ],
+    "ungoogled-chromium/libGLESv2.dll": [
+      448512,
+      "713410f4891153decd127b9fbc0a95cec0e668e0d0c5cc6aaf00c0b23d645af5"
+    ],
+    "ungoogled-chromium/vulkan-1.dll": [
+      974336,
+      "4fc521bbaf74bfedd10c3176a0afb62907fb6ae73b47abbd89e8e7d3fb31e133"
+    ],
+    "ungoogled-chromium/dxcompiler.dll": [
+      26084352,
+      "94bb48ff6b48a6cf46e373a2a3424ec6870dc57ab9443940db2eb55cfd7133da"
+    ],
+    "ungoogled-chromium/vk_swiftshader.dll": [
+      5418496,
+      "a6b8a47fb5a6223bf4d3357c24e8231420cd65aece71cf01736376b5244eeb88"
+    ],
+    "ungoogled-chromium/vk_swiftshader_icd.json": [
+      106,
+      "32d83ff113fef532a9f97e0d2831f8656628ab1c99e9060f0332b1532839afd9"
+    ],
+    "ungoogled-chromium/IwaKeyDistribution/iwa-key-distribution.pb": [
+      3917,
+      "274f2cc20e5627c35d54cef0b5798f0a43bbc560fd52aa61a044a518c881a7d6"
+    ],
+    "ungoogled-chromium/IwaKeyDistribution/manifest.json": [
+      115,
+      "313d7ea9fb517aea7819f0f70ad56a26a7410cae164433ce80f9e88c5be4379c"
+    ],
+    "runtime/node.exe": [
+      91081032,
+      "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e"
+    ]
+  }
+}

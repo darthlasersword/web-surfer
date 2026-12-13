@@ -1,0 +1,22 @@
+/* Colors and shapes. Dark is the default; the menu switch sets data-mode=light. */
+:root{
+  --font:Inter,system-ui,sans-serif;--bar:38px;--strip:30px;--k:1;
+  --r-s:7px;--r-bar:16px;--r-search:26px;--r-m:11px;--r-tab:10px;
+  --edge:var(--line);--grad:var(--accent);
+  color-scheme:dark;
+  --bg:#141415;--strip-bg:#1b1b1d;--chrome:#1b1b1d;--tab-sel:#2d2d30;--screen:#151515;
+  --surface:#232326;--surface2:#2e2e32;--field:#2a2a2d;--line:#2a2a2e;--line2:#38383d;
+  --fg:#f3f3f5;--fg2:#c5c5cc;--muted:#8f8f99;
+  --accent:#6cc3d5;--on-accent:#06242b;
+  --hov:#ffffff10;--act:#ffffff1c;--hair:#ffffff14;
+  --start-bg:radial-gradient(900px 520px at 12% 8%,#6cc3d512,transparent 62%),radial-gradient(760px 520px at 92% 92%,#c48eec10,transparent 62%),var(--bg);
+}
+:root[data-mode=light]{
+  color-scheme:light;
+  --bg:#f5f5f7;--strip-bg:#e4e4e8;--chrome:#f2f2f4;--tab-sel:#ffffff;--screen:#ffffff;
+  --surface:#ffffff;--surface2:#ebebf0;--field:#e8e8ed;--line:#d9d9de;--line2:#cfcfd6;
+  --fg:#1d1d1f;--fg2:#48484c;--muted:#7a7a80;
+  --accent:#1a8aa3;--on-accent:#fff;
+  --hov:#00000009;--act:#00000012;--hair:#0000000f;
+  --start-bg:radial-gradient(900px 520px at 12% 8%,#1a8aa312,transparent 62%),var(--bg);--mono:invert(1);
+}

@@ -1,0 +1,19 @@
+{
+  "name": "web-surfer",
+  "version": "1.2.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "A personal remote browser for localhost and Tailscale Serve",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "smoke": "node test/browser.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0",
+    "ws": "8.23.2"
+  }
+}

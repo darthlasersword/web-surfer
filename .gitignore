@@ -1,0 +1,4 @@
+# Bundled binaries are too big for GitHub. Ship them in the release ZIP.
+app/ungoogled-chromium/
+app/runtime/*
+!app/runtime/Node-license.txt

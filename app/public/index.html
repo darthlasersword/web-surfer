@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#1b1b1d">
+<title>Web Surfer</title>
+<link rel="icon" href="/wave.svg">
+<link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/boot.js"></script>
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.mjs"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="left" viewBox="0 0 24 24"><path d="m12 5-7 7 7 7m-7-7h15"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m12 5 7 7-7 7m7-7H4"/></symbol>
+  <symbol id="again" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.1 6.4M20 4.5V11h-6.5"/></symbol>
+  <symbol id="house" viewBox="0 0 24 24"><path d="m3.5 10 8.5-7 8.5 7v9.5q0 1.5-1.5 1.5h-4.5v-7h-5v7H5q-1.5 0-1.5-1.5Z"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="m12 2.8 2.9 6 6.6 1-4.8 4.7 1.2 6.5-5.9-3.1L6.1 21l1.2-6.5-4.8-4.7 6.6-1Z"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="dots" viewBox="0 0 24 24"><g stroke-width="3.5"><path d="M5 12h.01m6.99 0h.01m7 0h.01"/></g></symbol>
+  <symbol id="glass" viewBox="0 0 24 24"><circle cx="10.7" cy="10.7" r="7.4"/><path d="m16.2 16.2 5 5"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="volume" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></symbol>
+  <symbol id="silent" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 1 5 5m0-5-5 5"/></symbol>
+  <symbol id="enter" viewBox="0 0 24 24"><path d="M20 5v8a2 2 0 0 1-2 2H4m5-5-5 5 5 5"/></symbol>
+  <symbol id="keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z M8 12l3 3 5-6"/></symbol>
+  <symbol id="saveIcon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></symbol>
+  <symbol id="chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4"/></symbol>
+</svg>
+<nav id="strip" aria-label="Browser tabs">
+  <div id="tabs" role="tablist" aria-label="Tabs"></div>
+  <button id="newTab" aria-label="New tab" title="New tab (Alt+T)"><svg><use href="#plus"/></svg></button>
+</nav>
+<header>
+  <button id="back" title="Back" aria-label="Back" disabled><svg><use href="#left"/></svg></button>
+  <button id="forward" title="Forward" aria-label="Forward" disabled><svg><use href="#right"/></svg></button>
+  <button id="reload" title="Reload" aria-label="Reload"><svg><use href="#again"/></svg></button>
+  <button id="home" title="Home" aria-label="Home"><svg><use href="#house"/></svg></button>
+  <form id="bar" role="search">
+    <svg aria-hidden="true"><use href="#globe"/></svg>
+    <input type="text" id="address" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" enterkeyhint="go" aria-label="Address bar" placeholder="Search or enter a URL">
+    <button id="device" type="button" hidden><img src="/youtube.svg" alt=""><span>Play on this device</span></button>
+    <button id="bookmark" type="button" title="Bookmarks" aria-label="Bookmarks"><svg><use href="#star"/></svg></button>
+  </form>
+  <button id="typeHere" hidden aria-label="Show keyboard" title="Show keyboard"><svg><use href="#keyboard"/></svg></button>
+  <button id="full" title="Full screen" aria-label="Full screen"><svg><use href="#expand"/></svg></button>
+  <button id="tabCount" aria-label="Tabs" aria-expanded="false" aria-controls="strip"><span>1</span></button>
+  <button id="more" title="Menu" aria-label="Menu" aria-expanded="false"><svg><use href="#dots"/></svg></button>
+  <div id="progress" hidden></div>
+</header>
+<main id="page" role="tabpanel">
+  <section id="start">
+    <div class="panel">
+      <h1><img src="/wave.svg" alt="">Web Surfer</h1>
+      <form id="search" role="search">
+        <svg aria-hidden="true"><use href="#glass"/></svg>
+        <input id="query" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search Google or type a URL" aria-label="Search Google or type a URL" enterkeyhint="go">
+        <button aria-label="Go" title="Go"><svg><use href="#enter"/></svg></button>
+      </form>
+      <div id="links" aria-label="Shortcuts"></div>
+    </div>
+  </section>
+  <canvas id="screen" tabindex="0" aria-label="Remote browser" hidden></canvas>
+  <iframe hidden id="direct" referrerpolicy="origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" title="YouTube player" allowfullscreen></iframe>
+  <textarea id="keys" aria-label="Type on the remote page" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+  <div id="wait" hidden><span class="spinner"></span><span id="waiting">Opening page…</span></div>
+  <div id="issue" hidden><strong>Couldn’t open this page</strong><span id="reason"></span><div><button id="tryVideo" hidden>Play on this device</button><button id="retry" class="primary">Try again</button><button id="return">Home</button></div></div>
+  <button id="leave" aria-label="Exit full screen" title="Exit full screen" hidden><svg><use href="#x"/></svg></button>
+</main>
+<div id="menu" class="flyout" hidden>
+  <button id="watch" hidden>Play on this device</button>
+  <button id="mobileHome"><svg><use href="#house"/></svg>Home</button>
+  <button id="saved"><svg><use href="#star"/></svg>Bookmarks</button>
+  <button id="sound"><svg><use href="#volume"/></svg><span>Mute audio</span></button>
+  <button id="kb"><svg><use href="#keyboard"/></svg>Show keyboard</button>
+  <button id="fullscreen"><svg><use href="#expand"/></svg>Full screen</button>
+  <label><svg><use href="#sliders"/></svg>Quality<select id="quality" aria-label="Streaming quality"><option value="auto">Balanced</option><option value="fast">Data saver</option><option value="clear">High</option><option value="safe">Compatibility</option></select></label>
+  <button id="hd" role="switch" aria-checked="true" title="Fits the screen and adapts to connection speed"><svg><use href="#expand"/></svg><span>Adaptive 1080p</span><i class="switch" aria-hidden="true"></i></button>
+  <button id="gpu" role="switch" aria-checked="false"><svg><use href="#chip"/></svg><span>Hardware accel</span><i class="switch" aria-hidden="true"></i></button>
+  <button id="block" role="switch" aria-checked="false"><svg><use href="#shield"/></svg><span>Block ads &amp; trackers</span><i class="switch" aria-hidden="true"></i></button>
+  <button id="sites" role="switch" aria-checked="false"><svg><use href="#saveIcon"/></svg><span>Save site data</span><i class="switch" aria-hidden="true"></i></button>
+  <button id="dark" role="switch" aria-checked="true"><svg><use href="#moon"/></svg><span>Dark mode</span><i class="switch" aria-hidden="true"></i></button>
+  <button id="edit">Edit shortcuts</button>
+  <div class="session"><button id="disconnect">End session</button><button id="wipe" title="Clear all Web Surfer cookies and site data, then restart">Clear &amp; restart</button></div>
+</div>
+<dialog id="popup">
+  <div class="heading"><h2></h2><button id="cancel" aria-label="Close"><svg><use href="#x"/></svg></button></div>
+  <div id="list"></div>
+  <form id="editor" hidden>
+    <label id="nameField">Name<input id="name" maxlength="32" autocomplete="off" required></label>
+    <label id="urlField">URL<input id="url" placeholder="https://example.com" autocomplete="off" autocapitalize="off" required></label>
+    <p id="prompt" hidden></p>
+    <div id="keyField" hidden></div>
+    <div id="feedback" role="alert"></div>
+    <div class="actions"><button id="remove" type="button">Remove</button><button id="dismiss" type="button" hidden>Cancel</button><button id="save" class="primary">Save</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

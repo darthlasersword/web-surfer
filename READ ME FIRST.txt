@@ -1,0 +1,228 @@
+WEB SURFER  1.2
+Portable edition for 64-bit Windows
+
+What's in this folder
+
+  Start Web Surfer.bat          Double-click to run the app.
+  Troubleshoot Web Surfer.bat   Checks the package if something goes wrong.
+  READ ME FIRST.txt             This guide.
+  app                           The app itself. You never need to open it.
+
+Start on your PC
+
+1. Extract the entire ZIP to a folder.
+2. Double-click “Start Web Surfer.bat” as your normal Windows user.
+   It first asks whether to serve Web Surfer on your Tailscale network.
+   Press N if you only use it on this PC, Y to turn Tailscale access on,
+   or A if it's already on. The window then shows this information with
+   a new key each time.
+
+  Web Surfer
+
+  On this PC     http://127.0.0.1:8787
+  Remote key     <REMOTE_KEY>
+  Private HTTPS  tailscale serve --bg 8787
+
+  Keep this window open. Press Ctrl+C to stop.
+
+3. Open http://127.0.0.1:8787 in your preferred browser. For remote-only
+   use, skip this step and follow the Tailscale steps below.
+4. Keep the command window open and the PC awake.
+
+The package includes ungoogled-chromium, Node.js and the app dependencies.
+No host browser installation, npm command or first-run download is needed.
+Web Surfer starts the bundled browser on demand in headless mode. It never
+asks Windows to open your default browser. Each session gets a separate
+temporary profile. The background processes may appear as “chrome.exe” in
+Task Manager. That is the executable name used by ungoogled-chromium.
+Use the launcher at the top of this folder, not chrome.exe itself.
+
+Use it from a phone, tablet or another PC
+
+1. Install Tailscale on the host PC and the device you want to browse from.
+   Sign in to the same private network on both. https://tailscale.com/download
+2. Start Web Surfer and press Y when it asks about Tailscale. This runs
+   the command below for you. Press A on later starts, since the setting
+   stays on.
+
+   tailscale serve --bg 8787
+
+   If Tailscale requests HTTPS setup, follow the link it prints, then start
+   Web Surfer again and press Y. If HTTPS port 443 is already used by
+   another Serve app (check with “tailscale serve status” in PowerShell),
+   press A instead and run this command yourself.
+
+   tailscale serve --bg --https=8443 8787
+
+3. Read the remote key in the Web Surfer command window. Keep it private.
+   On the other device, open the full HTTPS address Tailscale printed.
+   Pick a site. Enter the four words left to right, or paste them together.
+   Press Space to advance. Capitalization does not matter. This browser
+   profile remembers access at this address until the host command stops,
+   even after End session, Clear & restart or closing the browser. Clearing
+   the viewer's browser storage also removes its access. Restart the host
+   command to invalidate all sign-ins and generate four new words.
+4. Save the Tailscale address as a favorite. You can use it away from home
+   when both devices are connected to Tailscale and your PC is awake.
+
+The --bg setting stays in place across reboots. You still need to start
+Web Surfer after restarting your PC. To turn Tailscale access off, run
+the command for the port you chose in PowerShell. Check “tailscale serve status” first.
+
+   tailscale serve --https=443 off
+   tailscale serve --https=8443 off
+
+Only use the one that belongs to Web Surfer. Do not use Tailscale Funnel
+or router port forwarding. Keep your key private. Anyone with remote access
+and the key can browse from your PC, including sites on its local network.
+
+Using tabs
+
+Click + or press Alt+T for a new tab. Alt+W, the × button or a middle-click
+on a tab closes it. Alt+1 through Alt+8 select a tab. Alt+9 selects the last.
+Use the buttons if your device reserves a shortcut. Ctrl+T and Ctrl+W may
+control your outer browser. On a phone, swipe left or right across the bottom
+bar to change tabs. Tap the number to view, add or close tabs. Swipe down
+on the bar to reach content underneath. Tap the top-right × to bring it back.
+
+Ctrl+click or middle-click a regular link to open a background tab.
+Add Shift to switch to it immediately. Links that request a new window
+open in a Web Surfer tab when the site and browser allow it.
+
+Each tab has its own history, page and scroll position. Tabs in one session
+share cookies. Only the selected tab streams pictures and sound. Media in
+background pages can continue advancing silently. Home affects the active
+tab. “End session” closes all the tabs in this viewer.
+
+Viewing pages
+
+Type a web address or search in either box. The outer title stays “Web Surfer.”
+Press / on the home screen to focus search. Right-click a shortcut to edit it.
+Use the star to save an address and the menu to find bookmarks.
+Use the square-corners button for full screen. Press Escape or tap the faint
+close button at the top right to return. On a phone, swiping scrolls the page.
+Tap a text field and use the keyboard button or Menu, then “Show keyboard.”
+
+The viewer sends complete images of the active page. Balanced is the default.
+For slower connections, choose “Data saver” in Menu > Quality. “High” uses
+more bandwidth. If pages look green, doubled, striped or frozen, select
+“Compatibility” for lossless PNG screenshots at a lower frame rate.
+Hardware acceleration is off by default. Changing it in Menu restarts the
+session and closes open tabs.
+The host pauses image and sound delivery while the viewer is hidden.
+Pages can keep running on the host during that time.
+
+Adaptive 1080p is on by default. The stream fits the available screen,
+including after phone rotation. The short side targets 1080 pixels.
+Very narrow views are limited to 3840 pixels on the long side and 5x
+magnification. A sustained delivery backlog lowers the target to 720 or
+480 pixels. Stable delivery restores it in steps. The page keeps its layout.
+Turn off Adaptive 1080p to size the stream to the window instead.
+
+Supported media uses 48 kHz stereo audio. The viewer times video frames
+against the audio clock. Device output latency and network delays can vary.
+
+Save site data is optional. It saves cookies, local storage and IndexedDB
+on normal session close, up to 8 MiB per viewer. The host keeps an encrypted
+snapshot in %LOCALAPPDATA%\Web Surfer\Sites. The viewing browser stores its
+key for this Web Surfer address. Use one outer window per saved profile.
+Clear & restart deletes this viewer’s snapshot and temporary tabs, then
+reloads the app. Bookmarks stay. Use it before clearing your browser storage.
+
+Ad and tracker blocking is built in and on by default. It uses Chromium's
+own network filter with the host list in app/blocker.mjs, so there is no
+extension to load and no restart when it is toggled. Reload open pages
+after switching it. On-device playback is not filtered.
+
+Use “Dark mode” in the menu to switch between dark and light. Until you
+choose, Web Surfer follows your device's setting. Websites keep their own
+colors.
+
+YouTube
+
+Open YouTube as usual to browse and play videos on the host. If the site
+fails to open or a video stalls, paste a YouTube video link into the TOP
+address bar. Click “Play on this device” before pressing Enter. On small
+screens, tap the red YouTube icon beside the star. The same button appears
+when a watch page is already open.
+
+This opens YouTube’s official embedded player inside Web Surfer. It uses
+your viewing device’s network and media decoder. It sends the video ID and
+Web Surfer origin to YouTube. It may start from the beginning. Tap Play
+if needed. Use Back or “Return to website” to close it. Switching tabs
+also closes this separate player. Some videos disable embedding, need
+sign-in or require protected playback. A network that blocks YouTube’s
+media servers may load the page and still leave the player at 0:00.
+
+Privacy and limits
+
+Web Surfer listens on 127.0.0.1 only. Local browser access requires no key.
+Tailscale Serve supplies HTTPS. Your Tailscale access rules still apply.
+The browser runs on your host with a temporary profile and uses its connection.
+The viewer sends input and receives pixels and audio. Web Surfer does not log
+keystrokes or save browsing history to an application database. Browsing is
+not anonymous. Treat the host PC as trusted. Close the viewer tab or choose
+“End session” to close temporary tabs. Save site data is optional. Reloading the
+outer page or losing the connection also ends that session. Bookmarks and
+shortcuts remain in that device’s browser storage.
+
+Each Web Surfer session supports up to 24 tabs. Up to four separate viewer
+sessions can run at once, subject to the host’s available memory and CPU.
+Sites requiring passkeys, protected video, browser extensions, native menus,
+devices or file transfers may not work. Some sites restrict automated
+browsers. The host streams audio from compatible HTML media. Some audio
+generated by scripts or protected by the site may be silent.
+
+Troubleshooting
+
+Run “Troubleshoot Web Surfer.bat” for local checks of the bundled browser files,
+the startup settings, tabs, controls, image colors, resizing, video playback
+and audio. These use local test pages, a generated tone and a recorded WebM
+clip. The optional online test uses a fresh session. It types into Google,
+loads YouTube and checks whether the time counter on a public video advances.
+Consent prompts, sign-in requirements or network restrictions can stop a
+live test. A successful local test does not guarantee access to a given site.
+
+If there is no sound, click the page once, check the player volume and look
+for “Unmute audio” in the menu. If streaming stalls, choose “Data saver.”
+If a service needs sign-in, avoid entering sensitive information on an
+untrusted host. Check the inner address before entering private information.
+
+If the package is incomplete or the executable changed, the server stops.
+Extract the entire ZIP into a new folder. If Windows security software
+blocks a file, check its report and verify the source. The app has no
+fallback that uses an installed browser.
+
+Some antivirus programs flag “Start Web Surfer.bat” by mistake because it
+is an unsigned script. It contains no malicious code. It is plain text, so
+you can right-click it and choose Edit to read it. If your antivirus blocks
+it, add the Web Surfer folder to its exceptions list. Or start the app
+without the batch file: open PowerShell in the app folder and run
+
+   .\runtime\node.exe server.mjs
+
+This skips the Tailscale question. Run the Tailscale command yourself if
+you need remote access.
+
+Updates and credits
+
+This build contains ungoogled-chromium 158.0.8127.107-1.1 for Windows x64.
+It is pinned to this version and does not update itself. Keep the bundle
+current by replacing it with an updated Web Surfer package when available.
+The release URL and the SHA-256 hashes of the bundled files are recorded in
+app/bundle.json. The browser files are unchanged from the upstream release.
+
+The app folder includes the readable JavaScript source, local web assets,
+tests and pinned npm dependencies. The Windows runtime is Node.js 24.24.0 x64.
+Its license is in app/runtime. Playwright Core and ws include their licenses.
+The app/licenses folder contains notices for Chromium, ungoogled-chromium,
+Inter and Simple Icons. Shortcut marks belong to their respective owners.
+Web Surfer is independent of those services.
+
+References
+
+https://tailscale.com/docs/features/tailscale-serve
+https://tailscale.com/docs/reference/tailscale-cli/serve
+https://support.google.com/youtube/answer/171780
+https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
+https://github.com/ungoogled-software/ungoogled-chromium-windows/releases/tag/158.0.8127.107-1.1

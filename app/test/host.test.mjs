@@ -1,0 +1,166 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {once} from 'node:events'
+import {WebSocket} from 'ws'
+import {address,size} from '../public/navigation.mjs'
+import {createHost,access} from '../server.mjs'
+
+test('Search, bare domains, ports and entered paths',()=>{
+  assert.equal(address(' hello world '),'https://www.google.com/search?q=hello%20world')
+  assert.equal(address('google.com'),'https://google.com/')
+  assert.equal(address('localhost:3000/hello'),'http://localhost:3000/hello')
+  assert.equal(address('https://www.youtube.com/watch?v=a&b=2'),'https://www.youtube.com/watch?v=a&b=2')
+  assert.equal(address('http://a/b c'),'http://a/b%20c')
+  assert.equal(address('old town rd. music'),'https://www.google.com/search?q=old%20town%20rd.%20music')
+})
+test('Reject unsafe protocols and embedded credentials',()=>{
+  for(const s of ['file:///etc/shells','data:text/html,hello','javascript:alert(1)','chrome://version','http://user:pass@example.com',''])assert.equal(address(s),'')
+  assert.equal(address('just words',false),'')
+})
+test('Normalizes the stream dimensions to even pixels',()=>{
+  assert.deepEqual(size(3840,2160),{width:1920,height:1080})
+  assert.deepEqual(size(391,801),{width:392,height:802})
+  assert.deepEqual(size(0,0),{width:1280,height:720})
+  assert.deepEqual(size(1920,1080,1280),{width:1280,height:720})
+})
+test('Requires the exact local origin or an HTTPS tailnet origin',()=>{
+  const grant=(host,origin,headers={})=>access({headers:{host,origin,...headers}})
+  const local='127.0.0.1:8787',remote='pc.tail123.ts.net'
+  assert.equal(grant(local,'http://'+local),'local')
+  assert.equal(grant(local,'https://attacker.test'),null)
+  assert.equal(grant(local,'http://'+local,{'x-forwarded-for':'100.65.0.1'}),null)
+  assert.equal(grant(remote,'https://'+remote),'remote')
+  assert.equal(grant(local,'https://'+remote,{'tailscale-user-login':'guest'}),'remote')
+  assert.equal(grant(remote,'http://'+remote),null)
+  assert.equal(grant('bad.ts.net.evil','https://bad.ts.net.evil'),null)
+  assert.equal(grant('example.org','http://example.org'),null)
+})
+test('Static files and live sockets share a port, remote key checked before launching a browser',async t=>{
+  let created=0,ended=0
+  const app=createHost({makeSession:ws=>{
+    created++
+    return {
+      async start(){ws.send('{"type":"ready"}')},
+      receive(m){ws.send(JSON.stringify(m))},
+      async close(){ended++}
+    }
+  }})
+  t.after(()=>app.stop())
+  app.server.listen(0,'127.0.0.1')
+  await once(app.server,'listening')
+  const origin='http://127.0.0.1:'+app.server.address().port
+  const site=await fetch(origin)
+  assert.equal(site.status,200)
+  const html=await site.text()
+  assert.match(html,/<title>Web Surfer<\/title>/)
+  assert.match(app.key,/^[a-z]+( [a-z]+){3}$/)
+  assert(!html.includes(app.key))
+  assert.match(html,/id="tabs" role="tablist"/)
+  assert.match(html,/id="newTab"/)
+  assert.match(html,/value="safe">Compatibility/)
+  assert.match(html,/id="device"/)
+  assert.match(site.headers.get('content-security-policy'),/frame-src https:\/\/www.youtube-nocookie.com;/)
+  assert.match(site.headers.get('content-security-policy'),/frame-ancestors 'none'/)
+  for(const path of ['/server.mjs','/package.json','/invalid','/test/browser.mjs']){
+    assert.equal((await fetch(origin+path)).status,404)
+  }
+  const endpoint=origin.replace('http:','ws:')+'/live'
+  const reject=new WebSocket(endpoint,{origin:'https://other.test'})
+  const [err]=await once(reject,'error')
+  assert.match(err.message,/403/)
+  const remote=()=>new WebSocket(endpoint,{origin:'https://pc.tail123.ts.net',headers:{Host:'pc.tail123.ts.net'}})
+  let ws=remote()
+  await once(ws,'open')
+  const hello=async(key,resume)=>{
+    const next=once(ws,'message')
+    ws.send(JSON.stringify({type:'hello',key,resume}))
+    return JSON.parse((await next)[0])
+  }
+  assert.equal((await hello('wrong')).type,'auth')
+  assert.equal(created,0)
+  const first=await hello(app.key.toUpperCase().replaceAll(' ','  '))
+  assert.equal(first.type,'starting')
+  assert.ok(first.resume)
+  assert.equal(created,1)
+  ws.close()
+  await once(ws,'close')
+  await new Promise(resolve=>setTimeout(resolve,30))
+  assert.equal(ended,1)
+  ws=remote()
+  await once(ws,'open')
+  assert.equal((await hello('','invalid')).type,'auth')
+  assert.equal((await hello('',first.resume)).type,'starting')
+  ws.close()
+})
+test('Direct YouTube mode accepts only normal YouTube IDs and hostnames',async()=>{
+  const {youtubeId}=await import('../public/navigation.mjs')
+  const id='jNQXAC9IVRw'
+  for(const url of ['https://www.youtube.com/watch?v='+id,'https://youtu.be/'+id,'https://m.youtube.com/shorts/'+id,'https://www.youtube-nocookie.com/embed/'+id,'https://youtube.com/live/'+id]){
+    assert.equal(youtubeId(url),id)
+  }
+  for(const url of ['https://youtube.com.evil/watch?v='+id,'https://youtube.com/watch?v=bad','file://youtube.com/watch?v='+id,'https://user@youtube.com/watch?v='+id]){
+    assert.equal(youtubeId(url),'')
+  }
+})
+
+test('Restart ignores extra handshakes until cleanup finishes',async t=>{
+  let starts=0,stops=0
+  const app=createHost({makeSession:()=>({
+    async start(){starts++},
+    async close(){stops++;await new Promise(r=>setTimeout(r,60))},
+    receive(){}
+  })})
+  t.after(()=>app.stop())
+  app.server.listen(0,'127.0.0.1')
+  await once(app.server,'listening')
+  const host='127.0.0.1:'+app.server.address().port
+  const ws=new WebSocket('ws://'+host+'/live',{origin:'http://'+host})
+  await once(ws,'open')
+  const closed=once(ws,'close')
+  for(const type of ['hello','restart','hello'])ws.send(JSON.stringify({type}))
+  await closed
+  assert.equal(starts,1)
+  assert.equal(stops,1)
+})
+
+test('Balanced and High forward immediately, keeping only the latest frame under load',async()=>{
+  const {Display,profiles}=await import('../display.mjs')
+  for(const profile of [profiles.auto,profiles.clear]){
+    const sent=[]
+    const d=new Display({cdp:{on(){}},foreground:true,owner:{profile,ws:{readyState:1,bufferedAmount:0}},packet:(_,v)=>sent.push(v)})
+    d.running=true
+    for(let i=1;i<=6;i++)d.queue(i)
+    assert.deepEqual(sent,[1,2,3,4])
+    d.ack(1)
+    assert.deepEqual(sent,[1,2,3,4,6])
+    assert.equal(d.delivery,null)
+  }
+})
+
+test('A slow decoder skips stale images and acknowledges each frame once',async()=>{
+  const {Player}=await import('../public/player.mjs')
+  const drawn=[],acks=[]
+  const player=new Player({getContext:()=>({drawImage:img=>drawn.push(img.id)})},m=>acks.push(m.serial))
+  player.decode=async blob=>({id:new Uint8Array(await blob.arrayBuffer())[0],width:2,height:2})
+  for(let i=1;i<=3;i++)player.packet(Uint8Array.of(74,0,0,0,1,0,0,0,i,0,0,0,0,i).buffer,1)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(drawn,[1,3])
+  assert.deepEqual(acks.sort(),[1,2,3])
+})
+
+test('Adaptive stream tolerates a spike, steps down under pressure and recovers',async()=>{
+  const {Display}=await import('../display.mjs')
+  const owner={hd:true,target:1080,ws:{bufferedAmount:0},async adapt(_,level){this.target=level}}
+  const d=new Display({owner,cdp:{on(){}}})
+  let now=0
+  async function feed(count,delay,expected){
+    for(let i=0;i<count;i++){d.measure(now+=100,delay);await Promise.resolve()}
+    assert.equal(owner.target,expected)
+  }
+  await feed(1,400,1080)
+  await feed(15,20,1080)
+  await feed(14,400,720)
+  await feed(14,400,480)
+  await feed(66,20,720)
+  await feed(66,20,1080)
+})
