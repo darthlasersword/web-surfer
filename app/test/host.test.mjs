@@ -4,6 +4,10 @@ import {once} from 'node:events'
 import {WebSocket} from 'ws'
 import {address,size} from '../public/navigation.mjs'
 import {createHost,access} from '../server.mjs'
+import {createGate} from '../devices.mjs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {rmSync} from 'node:fs'
 
 test('Search, bare domains, ports and entered paths',()=>{
   assert.equal(address(' hello world '),'https://www.google.com/search?q=hello%20world')
@@ -35,9 +39,10 @@ test('Requires the exact local origin or an HTTPS tailnet origin',()=>{
   assert.equal(grant('bad.ts.net.evil','https://bad.ts.net.evil'),null)
   assert.equal(grant('example.org','http://example.org'),null)
 })
-test('Static files and live sockets share a port, remote key checked before launching a browser',async t=>{
-  let created=0,ended=0
-  const app=createHost({makeSession:ws=>{
+test('Static files and live sockets share a port, remote devices approved before launching a browser',async t=>{
+  let created=0,ended=0,asked=0
+  const gate=createGate({file:join(tmpdir(),'web-surfer-test-devices-'+process.pid+'.json'),ask:async d=>{asked++;return d.ip==='100.64.0.2'}})
+  const app=createHost({gate,identify:async req=>{const ip=String(req.headers['x-forwarded-for']||'');return {id:'ip:'+ip,ip}},makeSession:ws=>{
     created++
     return {
       async start(){ws.send('{"type":"ready"}')},
@@ -45,7 +50,7 @@ test('Static files and live sockets share a port, remote key checked before laun
       async close(){ended++}
     }
   }})
-  t.after(()=>app.stop())
+  t.after(()=>{app.stop();rmSync(join(tmpdir(),'web-surfer-test-devices-'+process.pid+'.json'),{force:true})})
   app.server.listen(0,'127.0.0.1')
   await once(app.server,'listening')
   const origin='http://127.0.0.1:'+app.server.address().port
@@ -53,8 +58,6 @@ test('Static files and live sockets share a port, remote key checked before laun
   assert.equal(site.status,200)
   const html=await site.text()
   assert.match(html,/<title>Web Surfer<\/title>/)
-  assert.match(app.key,/^[a-z]+( [a-z]+){3}$/)
-  assert(!html.includes(app.key))
   assert.match(html,/id="tabs" role="tablist"/)
   assert.match(html,/id="newTab"/)
   assert.match(html,/value="safe">Compatibility/)
@@ -68,29 +71,37 @@ test('Static files and live sockets share a port, remote key checked before laun
   const reject=new WebSocket(endpoint,{origin:'https://other.test'})
   const [err]=await once(reject,'error')
   assert.match(err.message,/403/)
-  const remote=()=>new WebSocket(endpoint,{origin:'https://pc.tail123.ts.net',headers:{Host:'pc.tail123.ts.net'}})
-  let ws=remote()
-  await once(ws,'open')
-  const hello=async(key,resume)=>{
-    const next=once(ws,'message')
-    ws.send(JSON.stringify({type:'hello',key,resume}))
-    return JSON.parse((await next)[0])
+  const remote=ip=>new WebSocket(endpoint,{origin:'https://pc.tail123.ts.net',headers:{Host:'pc.tail123.ts.net','X-Forwarded-For':ip}})
+  const replies=async(ws,count)=>{
+    const out=[]
+    await new Promise(done=>ws.on('message',d=>{out.push(JSON.parse(d));if(out.length===count)done()}))
+    return out
   }
-  assert.equal((await hello('wrong')).type,'auth')
+  let ws=remote('100.64.0.1')
+  await once(ws,'open')
+  let next=replies(ws,2)
+  ws.send(JSON.stringify({type:'hello'}))
+  assert.deepEqual((await next).map(m=>m.waiting||m.denied),[true,true])
   assert.equal(created,0)
-  const first=await hello(app.key.toUpperCase().replaceAll(' ','  '))
-  assert.equal(first.type,'starting')
-  assert.ok(first.resume)
+  ws=remote('100.64.0.2')
+  await once(ws,'open')
+  next=replies(ws,2)
+  ws.send(JSON.stringify({type:'hello'}))
+  assert.deepEqual((await next).slice(0,2).map(m=>m.type),['auth','starting'])
   assert.equal(created,1)
   ws.close()
   await once(ws,'close')
   await new Promise(resolve=>setTimeout(resolve,30))
   assert.equal(ended,1)
-  ws=remote()
+  ws=remote('100.64.0.2')
   await once(ws,'open')
-  assert.equal((await hello('','invalid')).type,'auth')
-  assert.equal((await hello('',first.resume)).type,'starting')
-  ws.close()
+  next=replies(ws,1)
+  ws.send(JSON.stringify({type:'hello'}))
+  assert.equal((await next)[0].type,'starting')
+  assert.equal(asked,2)
+  next=once(ws,'close')
+  gate.revoke(0)
+  assert.equal((await next)[0],1008)
 })
 test('Direct YouTube mode accepts only normal YouTube IDs and hostnames',async()=>{
   const {youtubeId}=await import('../public/navigation.mjs')
@@ -110,7 +121,7 @@ test('Restart ignores extra handshakes until cleanup finishes',async t=>{
     async close(){stops++;await new Promise(r=>setTimeout(r,60))},
     receive(){}
   })})
-  t.after(()=>app.stop())
+  t.after(()=>{app.stop();rmSync(join(tmpdir(),'web-surfer-test-devices-'+process.pid+'.json'),{force:true})})
   app.server.listen(0,'127.0.0.1')
   await once(app.server,'listening')
   const host='127.0.0.1:'+app.server.address().port

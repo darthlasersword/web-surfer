@@ -1,12 +1,13 @@
 import {openSites,SiteError} from './sites.mjs'
 import http from 'node:http'
-import {randomBytes,randomInt,createHmac,createHash,timingSafeEqual} from 'node:crypto'
+import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
 import {bundledBrowser, BundleError} from './bundle.mjs'
 import {WebSocketServer} from 'ws'
 import {BrowserSession} from './browser.mjs'
+import {createGate,identify as identifyDevice,startConsole} from './devices.mjs'
 
 const types={html:'text/html',css:'text/css',js:'text/javascript',mjs:'text/javascript',svg:'image/svg+xml',woff2:'font/woff2'}
 const assets=new Map()
@@ -22,30 +23,7 @@ export function access(req) {
     (host===origin.slice(8)||local&&req.headers['tailscale-user-login']))return 'remote'
   return null
 }
-function equal(a,b){
-  if(typeof a!=='string'||a.length>100)return false
-  const x=Buffer.from(a.trim()),y=Buffer.from(b)
-  return x.length===y.length&&timingSafeEqual(x,y)
-}
-export function createHost({key, makeSession=ws=>new BrowserSession(ws)}={}){
-  const pool=`acorn air apple apron arch arrow art ash atom aunt baby bag ball band bank bark barn beach bean bear bell
-    belt bench berry bike bird black blade block bloom blue boat bolt book boot bowl box bread brick bridge
-    bright brown brush bus cabin cake calm camel camp candy cap car card castle cat cave chair chalk charm
-    cherry chick child choir city clear clock cloud coast coat coin cold color cool coral corn count cow crane
-    cream creek crown cup curl dance date dawn day deer desk dish dock dog door dove drum duck dust eagle earth
-    east egg eight elm face fall farm fence fern field film fire fish five flag flame float floor flour flower
-    flute fog fork four fox frog fruit game garden gate gift glass glove gold goose grape grass gray green guide
-    hail hand happy hat heart hen hill hilltop home honey horn horse hour house ice ink jam jar jet juice key
-    kind king kite kitten lake lamp land leaf lemon light lime lion log lunch map melon milk mint mist moon
-    mouse nest net night nine noon north nose nut oak ocean oil olive one orange otter owl page paint palm panda
-    paper park path peach pear pen photo piano pie pine pink plain plane plant plate plum pond pool porch port
-    puppy queen rabbit radio rain rainbow red rice ride ring river road rock roof rope rose round rug sail salt
-    sand scarf sea seed seven shark sheep shell ship shirt shoe shop silver six skirt sky smile smoke snow soap
-    sock sofa soft song soup south spoon spring square stamp star stone store storm summer sun table tea ten
-    tent three tiger time toast tool tower town trail train tree tune two valley vest wall warm water wave west
-    whale wheel white wind window wing winter wood wool yard yellow zebra zero`.split(/\s+/)
-  key=key||Array.from({length:4},()=>pool.splice(randomInt(pool.length),1)[0]).join(' ')
-  const secret=randomBytes(32), failures=new Map()
+export function createHost({gate=createGate(), identify=identifyDevice, makeSession=ws=>new BrowserSession(ws)}={}){
   const server=http.createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Cache-Control','no-store')
@@ -80,13 +58,12 @@ export function createHost({key, makeSession=ws=>new BrowserSession(ws)}={}){
     if(req.url!=='/live'||!role){
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return
     }
-    const resume=role==='remote'?createHmac('sha256',secret).update(req.headers.origin+'|'+(req.headers['tailscale-user-login']||'')).digest('base64url'):undefined
     socket.setNoDelay(true)
     wss.handleUpgrade(req,socket,head,ws=>{
       ws.on('error',()=>ws.terminate())
       ws.alive=true
       ws.on('pong',()=>{ws.alive=true})
-      let session,attempts=0,restarting=false
+      let session,checking=false,approved=role==='local',restarting=false
       const timer=setTimeout(()=>{if(!session)ws.close(1008,'Idle')},120000)
       async function restart(wipe,token){
         restarting=true
@@ -101,7 +78,7 @@ export function createHost({key, makeSession=ws=>new BrowserSession(ws)}={}){
         }catch(e){
           error=e instanceof SiteError?e.message:wipe?'Couldn’t delete saved data. Try again.':'Couldn’t save site data.'
         }finally{if(s)active--}
-        if(ws.readyState===1){ws.send(JSON.stringify({type:'restarted',wipe,error,resume}));ws.close(1000,'Restart')}
+        if(ws.readyState===1){ws.send(JSON.stringify({type:'restarted',wipe,error}));ws.close(1000,'Restart')}
       }
       ws.on('close',()=>{
         clearTimeout(timer)
@@ -119,24 +96,30 @@ export function createHost({key, makeSession=ws=>new BrowserSession(ws)}={}){
         }
         if(msg.type==='restart'){ws.send(JSON.stringify({type:'restarted'}));ws.close(1000,'Restart');return}
         if(msg.type!=='hello')return
-        const phrase=typeof msg.key==='string'?msg.key.toLowerCase().trim().replace(/\s+/g,' '):''
-        if(role==='remote'&&!equal(msg.resume,resume)){
-          // Limit word guesses across reconnects without blocking remembered browsers.
-          const misses=failures.get(resume)||0
-          if(misses>=8||!equal(phrase,key)){
-            if(phrase&&!misses)setTimeout(()=>failures.delete(resume),30000).unref()
-            if(phrase&&misses<8)failures.set(resume,misses+1)
-            ws.send(JSON.stringify({type:'auth',bad:!!phrase,limited:misses>=8}))
-            if(++attempts>6)ws.close(1008,'Too many attempts')
-            return
-          }
+        if(!approved){
+          // Remote devices wait for a yes in the host window. Approved ones are remembered.
+          if(checking)return
+          checking=true
+          identify(req,msg.device&&typeof msg.device==='object'?msg.device:{}).then(async device=>{
+            if(!gate.allowed(device.id)&&ws.readyState===1){clearTimeout(timer);ws.send(JSON.stringify({type:'auth',waiting:true}))}
+            const ok=await gate.request(device)
+            checking=false
+            if(ws.readyState!==1)return
+            if(!ok){ws.send(JSON.stringify({type:'auth',denied:true}));ws.close(1008,'Not allowed');return}
+            approved=true;ws.device=device.id
+            begin(msg)
+          },()=>{checking=false;ws.close(1011,'Device check failed')})
+          return
         }
+        begin(msg)
+      })
+      function begin(msg){
         if(msg.wipe===true)return restart(true,msg.sites)
         if(active>=4){ws.close(1013,'Four sessions already open');return}
         clearTimeout(timer)
         active++
         session=makeSession(ws)
-        ws.send(JSON.stringify({type:'starting',resume}))
+        ws.send(JSON.stringify({type:'starting'}))
         session.starting=session.start(msg)
         session.starting.catch(err=>{
           if(restarting||ws.readyState!==1)return
@@ -145,8 +128,11 @@ export function createHost({key, makeSession=ws=>new BrowserSession(ws)}={}){
           ws.send(JSON.stringify({type:'fatal',message}))
           ws.close(1011,'Startup failed')
         })
-      })
+      }
     })
+  })
+  gate.onRevoke(id=>{
+    for(const ws of wss.clients)if(ws.device===id){ws.send(JSON.stringify({type:'auth',revoked:true}));ws.close(1008,'Access revoked')}
   })
   const ping=setInterval(()=>{
     for(const ws of wss.clients){
@@ -156,7 +142,7 @@ export function createHost({key, makeSession=ws=>new BrowserSession(ws)}={}){
   },25000)
   ping.unref()
   server.on('close',()=>clearInterval(ping))
-  return {key,server,stop:()=>{for(const client of wss.clients)client.terminate();server.close()}}
+  return {gate,server,stop:()=>{for(const client of wss.clients)client.terminate();server.close()}}
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   // Fail before advertising the URL if the portable browser is incomplete.
@@ -165,6 +151,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   const i=process.argv.indexOf('--port')
   const port=Number(i>0?process.argv[i+1]:process.env.PORT||8787)
   const host=createHost()
+  const term=startConsole(host.gate)
   host.server.on('error',e=>{
     console.error(e.code==='EADDRINUSE'?'Port '+port+' is already in use. Check if Web Surfer is running.':e.message)
     process.exitCode=1
@@ -175,12 +162,14 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   Web Surfer
 
   On this PC     http://127.0.0.1:${listeningPort}
-  Remote key     ${host.key}
   Private HTTPS  tailscale serve --bg ${listeningPort}
 
+  New devices on your tailnet are asked about here.
+  Type “devices” to see or revoke allowed devices.
   Keep this window open. Press Ctrl+C to stop.
 `)
   })
-  process.once('SIGTERM',host.stop)
-  process.once('SIGINT',host.stop)
+  const stop=()=>{term.close();host.stop()}
+  process.once('SIGTERM',stop)
+  process.once('SIGINT',stop)
 }

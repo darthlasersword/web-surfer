@@ -14,15 +14,15 @@ Start on your PC
 2. Double-click “Start Web Surfer.bat” as your normal Windows user.
    It first asks whether to serve Web Surfer on your Tailscale network.
    Press N if you only use it on this PC, Y to turn Tailscale access on,
-   or A if it's already on. The window then shows this information with
-   a new key each time.
+   or A if it's already on. The window then shows this information.
 
   Web Surfer
 
   On this PC     http://127.0.0.1:8787
-  Remote key     <REMOTE_KEY>
   Private HTTPS  tailscale serve --bg 8787
 
+  New devices on your tailnet are asked about here.
+  Type “devices” to see or revoke allowed devices.
   Keep this window open. Press Ctrl+C to stop.
 
 3. Open http://127.0.0.1:8787 in your preferred browser. For remote-only
@@ -54,14 +54,14 @@ Use it from a phone, tablet or another PC
 
    tailscale serve --bg --https=8443 8787
 
-3. Read the remote key in the Web Surfer command window. Keep it private.
-   On the other device, open the full HTTPS address Tailscale printed.
-   Pick a site. Enter the four words left to right, or paste them together.
-   Press Space to advance. Capitalization does not matter. This browser
-   profile remembers access at this address until the host command stops,
-   even after End session, Clear & restart or closing the browser. Clearing
-   the viewer's browser storage also removes its access. Restart the host
-   command to invalidate all sign-ins and generate four new words.
+3. On the other device, open the full HTTPS address Tailscale printed and
+   start typing in the search box. The Web Surfer window on your PC asks
+   whether to allow the device and shows its name, model, system, browser,
+   Tailscale address and account where it can find them. Type y to allow
+   it or n to block it until Web Surfer restarts. Allowed devices are
+   remembered, even after a restart. To take access away, type “devices”
+   in the window, then the number of the device. Its open tabs close
+   right away.
 4. Save the Tailscale address as a favorite. You can use it away from home
    when both devices are connected to Tailscale and your PC is awake.
 
@@ -73,8 +73,8 @@ the command for the port you chose in PowerShell. Check “tailscale serve statu
    tailscale serve --https=8443 off
 
 Only use the one that belongs to Web Surfer. Do not use Tailscale Funnel
-or router port forwarding. Keep your key private. Anyone with remote access
-and the key can browse from your PC, including sites on its local network.
+or router port forwarding. Only allow devices you recognize. An allowed
+device can browse from your PC, including sites on its local network.
 
 Using tabs
 
@@ -156,7 +156,7 @@ media servers may load the page and still leave the player at 0:00.
 
 Privacy and limits
 
-Web Surfer listens on 127.0.0.1 only. Local browser access requires no key.
+Web Surfer listens on 127.0.0.1 only. Browsers on the host PC need no approval.
 Tailscale Serve supplies HTTPS. Your Tailscale access rules still apply.
 The browser runs on your host with a temporary profile and uses its connection.
 The viewer sends input and receives pixels and audio. Web Surfer does not log

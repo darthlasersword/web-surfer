@@ -18,7 +18,7 @@ const links=read('links',original.map(i=>({...i}))),bookmarks=read('bookmarks',[
 const popup=$('popup'), screen=$('screen'), menu=$('menu'), bar=$('address')
 const icon=(id,value)=>$(id).querySelector('use').setAttribute('href','#'+value)
 const tabs=new Map()
-let timer,ws,active,sequence=0,ready=false,restarting=false,relaunchNotice='',remoteKey='',resume=read('resume',''),gpu=!!read('gpu',false)
+let timer,ws,active,sequence=0,ready=false,restarting=false,relaunchNotice='',gpu=!!read('gpu',false)
 const player=new Player(screen,send)
 const input=controls(screen,$('keys'),send,player,notify)
 $('quality').value=read('quality','auto')
@@ -254,19 +254,12 @@ window.addEventListener('keydown',e=>{
   else activate([...tabs.values()].at(k==='9'?-1:Number(k)-1))
 },true)
 function dimensions(){return {w:$('page').clientWidth,h:$('page').clientHeight,hd}}
-function remember(token){
-  resume=token
-  write('resume',token)
-}
-window.addEventListener('storage',e=>{
-  if(e.key!=='surfer.resume')return
-  resume=read('resume','')
-  if(resume&&popup.open&&mode==='key'){
-    if(ws?.readyState===1)hello()
-    else connect()
-  }
-})
-function hello(){send({type:'hello',...dimensions(),key:remoteKey,resume,quality:$('quality').value,gpu,block,sites,wipe:wiping})}
+// Describes this device to the host window when it asks for approval.
+let deviceHint={model:/iPad/.test(navigator.userAgent)?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':''}
+navigator.userAgentData?.getHighEntropyValues(['model','platform','platformVersion']).then(v=>{
+  deviceHint={model:v.model||deviceHint.model,platform:[v.platform,v.platformVersion].filter(Boolean).join(' ')}
+}).catch(()=>{})
+function hello(){send({type:'hello',...dimensions(),device:deviceHint,quality:$('quality').value,gpu,block,sites,wipe:wiping})}
 function problem(t,message){
   t.error=message;t.loading=false;t.pending=false
   if(t===active)view()
@@ -290,7 +283,7 @@ function connect(){
     forgetPending=false
     if(wiping){wiping=false;notify('Reset unconfirmed. Check the host and retry.')}
     if(restarting){restarting=false;location.reload();return}
-    if(popup.open&&mode==='key')return
+    if(popup.open&&mode==='access'){if(waiting)setTimeout(()=>{if(!ws&&waiting)connect()},3000);return}
     for(const t of tabs.values()){
       t.back=t.forward=false
       if(t.url&&!t.error)problem(t,e.code===1013?'Close an unused Web Surfer session and try again.':'Connection lost. Check that Web Surfer is running on your PC.')
@@ -299,10 +292,8 @@ function connect(){
 }
 function message(m){
   switch(m.type){
-    case 'auth':return promptKey(m.bad,m.limited)
+    case 'auth':return access(m)
     case 'restarted':
-      remoteKey=''
-      if(m.resume)remember(m.resume)
       wiping=false
       if(m.error){restarting=false;disconnect();notify(m.error);return}
       if(m.wipe){
@@ -315,9 +306,7 @@ function message(m){
       notify(m.error||(m.enabled?'Site data saving enabled.':'Saved data removed. Current tabs keep their cookies until closed.'))
       return
     case 'starting':
-      if(popup.open&&mode==='key'){popup.close();bar.blur();$('query').blur()}
-      remoteKey=''
-      if(m.resume)remember(m.resume)
+      if(popup.open&&mode==='access'){waiting=false;popup.close();bar.blur();$('query').blur()}
       $('waiting').textContent='Starting browser…'
       return
     case 'ready':
@@ -432,7 +421,7 @@ bar.onfocus=()=>bar.select()
 bar.oninput=()=>{active.draft=bar.value;toolbar()}
 function warmup(){
   if(playerID())return
-  if(!ws&&!active.url&&(['localhost','127.0.0.1'].includes(location.hostname)||resume))connect()
+  if(!ws&&!active.url)connect()
 }
 for(const field of [bar,$('query')])field.addEventListener('input',warmup)
 bar.onkeydown=e=>{if(e.key==='Escape'){active.draft=null;bar.value=active.url;bar.blur();toolbar();if(active.url)screen.focus()}}
@@ -457,7 +446,7 @@ $('reload').onclick=()=>{
   if(!ready||active.error)navigate(active.url)
   else{send({type:'reload'});screen.focus()}
 }
-$('disconnect').onclick=()=>{disconnect();remoteKey=''}
+$('disconnect').onclick=()=>disconnect()
 let resizeTimer
 new ResizeObserver(()=>{
   clearTimeout(resizeTimer)
@@ -506,15 +495,14 @@ function dialog(title,next){
   $('list').replaceChildren()
   $('editor').hidden=next==='list'
   $('feedback').textContent=''
-  const key=next==='key',confirm=['gpu','wipe','forget'].includes(next)
-  for(const id of ['name','url']){$(id+'Field').hidden=key||confirm;$(id).disabled=key||confirm}
-  $('keyField').hidden=!key
-  $('prompt').hidden=!(key||confirm)
-  if(key)$('prompt').textContent='Enter the four words from your PC in order, or paste them all at once.'
-  for(const slot of slots)slot.disabled=!key
-  $('save').textContent=key?'Connect':confirm?'Restart now':'Save'
+  $('dismiss').textContent='Cancel'
+  const info=next==='access',confirm=['gpu','wipe','forget'].includes(next)
+  for(const id of ['name','url']){$(id+'Field').hidden=info||confirm;$(id).disabled=info||confirm}
+  $('prompt').hidden=!(info||confirm)
+  $('save').hidden=info
+  $('save').textContent=confirm?'Restart now':'Save'
   $('remove').hidden=true
-  $('dismiss').hidden=!confirm
+  $('dismiss').hidden=!(confirm||info)
   if(next==='forget'||next==='wipe'){
     $('prompt').textContent=next==='wipe'?'Close all tabs, erase this viewer’s saved and current cookies and site data, then restart Web Surfer. Bookmarks stay.':'Remove the saved copy. Current tabs keep their data until the session ends.'
     $('save').textContent=next==='wipe'?'Clear & restart':'Stop saving'
@@ -523,40 +511,12 @@ function dialog(title,next){
   if(confirm)$('dismiss').focus()
   setMenu(false)
 }
-const wordCount=4
-const slots=Array.from({length:wordCount},(_,i)=>{
-  const slot=document.createElement('input')
-  slot.placeholder=i+1
-  slot.setAttribute('aria-label','Word '+(i+1))
-  slot.setAttribute('autocorrect','off')
-  Object.assign(slot,{required:true,disabled:true,autocomplete:'off',autocapitalize:'none',spellcheck:false,enterKeyHint:i===wordCount-1?'go':'next',maxLength:12,pattern:'[a-zA-Z]+'})
-  slot.onkeydown=e=>{
-    if(e.isComposing)return
-    if(e.key==='Backspace'&&!slot.value&&i){e.preventDefault();slots[i-1].focus()}
-    if(e.key===' '||e.key==='Enter'&&i<wordCount-1){e.preventDefault();if(slot.value)slots[i+1]?.select()}
-  }
-  slot.oninput=()=>{
-    if(/\s$/.test(slot.value)){slot.value=slot.value.trim();if(slot.value)slots[i+1]?.select()}
-  }
-  slot.onpaste=e=>{
-    const parts=e.clipboardData.getData('text').trim().split(/\s+/)
-    e.preventDefault()
-    const start=parts.length===wordCount?0:i
-    if(parts.length+start>wordCount)return
-    parts.forEach((word,j)=>slots[start+j].value=word)
-    slots[Math.min(wordCount-1,start+parts.length)].select()
-  }
-  $('keyField').append(slot)
-  return slot
-})
-popup.addEventListener('close',()=>{for(const slot of slots)slot.value=''})
-function promptKey(bad,limited){
-  remoteKey=''
-  if(resume)remember('')
-  dialog('Connect to Web Surfer','key')
-  slots[0].select()
-  if(limited)$('feedback').textContent='Too many attempts. Try again in 30 seconds.'
-  else if(bad)$('feedback').textContent='That key didn’t match. Check the host window.'
+let waiting=false
+function access(m){
+  waiting=!!m.waiting
+  dialog(m.waiting?'Waiting for your PC':'No access','access')
+  $('prompt').textContent=m.waiting?'Allow this device in the Web Surfer window on your PC.':m.revoked?'Access for this device was turned off on your PC.':'Your PC didn’t allow this device. Restart Web Surfer on the PC to ask again.'
+  $('dismiss').textContent=m.waiting?'Cancel':'Close'
 }
 function changeEngine(setting){
   gpu=!gpu
@@ -614,13 +574,6 @@ $('editor').onsubmit=e=>{
     changeEngine(mode)
     return
   }
-  if(mode==='key'){
-    remoteKey=slots.map(s=>s.value).join(' ')
-    player.unlock()
-    if(ws?.readyState===1)hello()
-    else connect()
-    return
-  }
   const url=address($('url').value,false),name=$('name').value.trim()
   if(!url||!name){$('feedback').textContent='Enter a name and a valid web address.';return}
   const data=mode==='links'?links:bookmarks
@@ -631,8 +584,8 @@ $('remove').onclick=()=>{
   const data=mode==='links'?links:bookmarks
   data.splice(index,1);write(mode,data);shortcuts();updateStar();popup.close()
 }
-$('dismiss').onclick=$('cancel').onclick=()=>{if(mode==='key')disconnect();popup.close()}
-popup.oncancel=()=>{if(mode==='key')disconnect()}
+$('dismiss').onclick=$('cancel').onclick=()=>{if(mode==='access'){waiting=false;disconnect()}popup.close()}
+popup.oncancel=()=>{if(mode==='access'){waiting=false;disconnect()}}
 popup.onclick=e=>{if(e.target===popup&&(e.clientX<popup.offsetLeft||e.clientX>popup.offsetLeft+popup.offsetWidth||e.clientY<popup.offsetTop||e.clientY>popup.offsetTop+popup.offsetHeight))$('cancel').click()}
 $('bookmark').onclick=()=>{
   if(!active.url)return list('bookmarks')

@@ -79,8 +79,6 @@ dialog[open],.flyout:not([hidden]){animation:fade .14s ease-out}
 h2{font-size:1.02rem;letter-spacing:-.025em;margin:0;font-family:var(--font-display,inherit)}
 #editor label{display:block;margin:10px 0;color:var(--fg2)}
 #editor input{display:block;border-radius:7px;padding:8px 9px;width:100%;border:1px solid var(--line2);background:var(--field);margin-top:5px;font-size:.9rem}
-#keyField{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:12px 0}
-#editor #keyField input{font-size:16px;margin:0;text-align:center}
 #editor input:focus{border-color:var(--accent)}
 #feedback{color:#ffb4ab;line-height:1.45}
 #list button span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
