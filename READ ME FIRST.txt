@@ -1,4 +1,4 @@
-WEB SURFER  1.5
+WEB SURFER  1.6
 Portable edition for 64-bit Windows
 
 What's in this folder
