@@ -20,8 +20,10 @@ export class Display {
       this.cdp.send('Page.screencastFrameAck',{sessionId}).catch(ignore)
       if(!this.running||this.png)return
       this.lastUpdate=performance.now()
-      const age=Date.now()-metadata?.timestamp*1000
-      this.queue(data,this.lastUpdate-(age>0&&age<1000?age:0))
+      const stamp=this.tab.hostStamp
+        ? this.tab.hostStamp(metadata?.timestamp*1000)
+        : (()=>{const age=Date.now()-metadata?.timestamp*1000;return this.lastUpdate-(age>0&&age<1000?age:0)})()
+      this.queue(data,stamp)
     })
   }
   async stop(){
@@ -99,7 +101,10 @@ export class Display {
     const {owner}=this.tab
     if(!owner.hd||owner.hidden||this.changing)return
     const target=owner.target
-    const slow=age>100&&(this.inFlight.size>=4||owner.ws.bufferedAmount>262144||age>350)
+    const audioOn=!!this.tab.audioActive
+    const bufLimit=audioOn?98304:262144
+    const slow=(age>100&&(this.inFlight.size>=4||owner.ws.bufferedAmount>bufLimit||age>350))
+      ||(audioOn&&age>75&&owner.ws.bufferedAmount>bufLimit)
     if(!slow&&target===1080&&!this.sample)return
     if(slow)this.stable=null
     const good=slow?null:(this.stable??={start:now,count:0})
@@ -136,7 +141,10 @@ export class Display {
       this.measure(now,now-time)
       this.inFlight.delete(serial)
     }
-    const busy=this.inFlight.size>=4||ws.bufferedAmount>524288
+    const audioOn=!!this.tab.audioActive
+    const maxBuffered=audioOn?98304:524288
+    const maxInFlight=audioOn&&ws.bufferedAmount>32768?2:4
+    const busy=this.inFlight.size>=maxInFlight||ws.bufferedAmount>maxBuffered
     // Chromium already paces Balanced and High. A second timer adds jitter.
     const limited=this.png||profile.fps<60
     const wait=limited?(this.nextAt||0)-now:0

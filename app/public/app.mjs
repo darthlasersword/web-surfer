@@ -259,7 +259,7 @@ let deviceHint={model:/iPad/.test(navigator.userAgent)?'iPad':/iPhone/.test(navi
 navigator.userAgentData?.getHighEntropyValues(['model','platform','platformVersion']).then(v=>{
   deviceHint={model:v.model||deviceHint.model,platform:[v.platform,v.platformVersion].filter(Boolean).join(' ')}
 }).catch(()=>{})
-function hello(){send({type:'hello',...dimensions(),device:deviceHint,quality:$('quality').value,gpu,block,sites,wipe:wiping})}
+function hello(){send({type:'hello',...dimensions(),device:deviceHint,quality:$('quality').value,gpu,block,sites,wipe:wiping,audio:'qoa'})}
 function problem(t,message){
   t.error=message;t.loading=false;t.pending=false
   if(t===active)view()

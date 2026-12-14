@@ -77,6 +77,7 @@ export class BrowserSession {
   async start(init){
     const executablePath=bundledBrowser()
     this.profile=Object.hasOwn(profiles,init.quality)?profiles[init.quality]:profiles.auto
+    this.audioCodec=init.audio==='qoa'?'qoa':'pcm'
     this.clientSize={w:init.w,h:init.h}
     this.hd=init.hd!==false
     this.target=1080
@@ -285,20 +286,46 @@ class BrowserTab {
     this.lastReport=0
     this.lastURL=address(page.url(),false)
     this.loading=false
+    this.audioSeq=0
+    this.lastAudioAt=0
+    this.monoOffset=performance.now()-Date.now()
   }
   get foreground(){return this.owner.active===this&&!this.closed&&!this.owner.closed}
+  get audioActive(){return this.lastAudioAt>0&&performance.now()-this.lastAudioAt<600}
+  hostStamp(wallMs){
+    const now=performance.now()
+    if(!Number.isFinite(wallMs))return now
+    const raw=now-Date.now()
+    const drift=raw-this.monoOffset
+    if(Math.abs(drift)>100)this.monoOffset=raw
+    else this.monoOffset+=drift*0.02
+    const mapped=wallMs+this.monoOffset
+    if(mapped<now-2000||mapped>now+80)return now
+    return mapped
+  }
   send(data){if(!this.closed)this.owner.send({...data,tab:this.id})}
   packet(kind,data,serial=0,stamp=performance.now()){
     const {ws}=this.owner
     if(this.owner.hidden||!this.foreground||this.direct||ws.readyState!==1||!this.lastURL)return
-    if(kind==='A'&&(this.owner.muted||ws.bufferedAmount>1048576))return
-    const len=Buffer.byteLength(data,'base64')
-    const buf=Buffer.allocUnsafe(13+len)
-    buf[0]=kind.charCodeAt(0)
-    buf.writeUInt32BE(this.id,1)
-    buf.writeUInt32BE(serial,5)
-    buf.writeUInt32BE(Math.round(stamp)>>>0,9)
-    buf.write(data,13,len,'base64')
+    const isAudio=kind==='A'||kind==='Q'||kind==='Z'
+    if(isAudio&&(this.owner.muted||ws.bufferedAmount>262144))return
+    let buf
+    if(kind==='Z'){
+      buf=Buffer.allocUnsafe(15)
+      buf[0]=90
+      buf.writeUInt32BE(this.id,1)
+      buf.writeUInt32BE(serial,5)
+      buf.writeUInt32BE(Math.round(stamp)>>>0,9)
+      buf.writeUInt16BE(Math.min(65535,Math.max(1,Number(data)|0)),13)
+    }else{
+      const len=Buffer.byteLength(data,'base64')
+      buf=Buffer.allocUnsafe(13+len)
+      buf[0]=kind.charCodeAt(0)
+      buf.writeUInt32BE(this.id,1)
+      buf.writeUInt32BE(serial,5)
+      buf.writeUInt32BE(Math.round(stamp)>>>0,9)
+      buf.write(data,13,len,'base64')
+    }
     ws.send(buf)
   }
   async filter(on){
@@ -324,7 +351,18 @@ class BrowserTab {
     const world='surf'+random(),binding='ws'+random(),sound='media'+random()
     await Promise.all([binding,sound].map(name=>cdp.send('Runtime.addBinding',{name,executionContextName:world})))
     cdp.on('Runtime.bindingCalled',({name,payload})=>{
-      if(name===sound&&payload[0]==='A'&&payload.length<8192){this.packet('A',payload.slice(1));return}
+      if(name===sound&&payload.length<8192){
+        const kind=payload[0]
+        if(kind==='A'||kind==='Q'||kind==='Z'){
+          const sep=payload.indexOf(':')
+          const wallMs=sep>1?Number(payload.slice(1,sep)):NaN
+          const body=sep>1?payload.slice(sep+1):payload.slice(1)
+          this.lastAudioAt=performance.now()
+          this.audioSeq=(this.audioSeq+1)>>>0
+          this.packet(kind,body,this.audioSeq,this.hostStamp(wallMs))
+          return
+        }
+      }
       if(name!==binding||payload.length>9000)return
       try{
         const data=JSON.parse(payload)
@@ -340,7 +378,7 @@ class BrowserTab {
     })
     await cdp.send('Page.addScriptToEvaluateOnNewDocument',{
       worldName:world,runImmediately:true,
-      source:'('+observePage.toString()+')('+JSON.stringify(binding)+');('+captureSound.toString()+')('+JSON.stringify(sound)+').catch(()=>{})'
+      source:'('+observePage.toString()+')('+JSON.stringify(binding)+');('+captureSound.toString()+')('+JSON.stringify(sound)+','+JSON.stringify(this.owner.audioCodec)+').catch(()=>{})'
     })
     await this.filter(this.owner.block).catch(quiet)
     page.on('framenavigated',frame=>{
