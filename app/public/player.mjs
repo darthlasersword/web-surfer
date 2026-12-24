@@ -26,7 +26,45 @@ export class Player {
     this.rafId=0
     this.rafTimer=0
     this.qoaDq=null
+    this.resetPace()
     this.resetJitter()
+  }
+  // Evens out silent video. Pictures from the host are spaced well but the network
+  // bunches them up, so show each one a moment late, at the spacing it was made with.
+  resetPace(){
+    this.trips=[]
+    this.lead=0
+    this.wobble=0
+    this.pacedAt=0
+    this.steady=0
+    this.hurried=-Infinity
+  }
+  // Someone is touching or typing. Show the result at once.
+  hurry(){this.hurried=performance.now();this.lead=0}
+  observeVideo(stamp,now){
+    const gap=now-this.pacedAt
+    this.steady=gap<150?this.steady+1:0
+    const trip=this.signedDelta(now,stamp),sec=Math.floor(now/1000),last=this.trips[this.trips.length-1]
+    while(this.trips.length&&this.trips[0].sec<sec-4)this.trips.shift()
+    if(last?.sec===sec)last.min=Math.min(last.min,trip)
+    else this.trips.push({sec,min:trip})
+    let min=trip
+    for(const t of this.trips)min=Math.min(min,t.min)
+    this.base=min
+    this.wobble=Math.max(Math.min(trip-min,160),this.wobble*Math.exp(-Math.min(gap,1000)/4000))
+    const ready=this.steady>=4&&now-this.hurried>150
+    const want=ready?Math.min(170,8+this.wobble*1.05):0
+    // Slide into place, so starting to pace never looks like a pause.
+    if(want>this.lead)this.lead=Math.min(want,this.lead+Math.min(gap,150)*.2)
+    else this.lead=Math.max(want,this.lead-Math.min(gap,150)*.05)
+    this.pacedAt=now
+    return ready
+  }
+  clockStamp(now=performance.now()){
+    const heard=this.heardStamp(now)
+    if(heard!==null)return heard
+    if(this.steady<4||now-this.pacedAt>400||now-this.hurried<=150)return null
+    return now-this.base-this.lead
   }
   resetJitter(){
     this.transitBuckets=[]
@@ -221,6 +259,7 @@ export class Player {
     this.encodedQueue.length=0
     this.pending?.done()
     this.pending=null
+    this.resetPace()
     this.video=false
     this.ctx.clearRect(0,0,this.canvas.width,this.canvas.height)
   }
@@ -351,7 +390,7 @@ export class Player {
     this.decodingQueue=true
     try{
       while(this.encodedQueue.length&&this.readyFrames.length<3){
-        const heard=this.heardStamp()
+        const heard=this.clockStamp()
         if(heard!==null){
           // Drop superseded past-due encoded frames before wasting decode CPU.
           while(this.encodedQueue.length>1&&this.signedDelta(this.encodedQueue[1].stamp,heard+8)<=0){
@@ -391,7 +430,7 @@ export class Player {
   }
   renderTick(){
     const now=performance.now()
-    const heard=this.heardStamp(now)
+    const heard=this.clockStamp(now)
     if(heard===null){
       this.flushSyncToImmediate()
       return
@@ -517,7 +556,8 @@ export class Player {
       const done=()=>this.send({type:'ack',tab,serial})
       if(tab!==activeId){done();return}
       const now=performance.now()
-      if(this.syncActive(now)){
+      const paced=this.observeVideo(stamp,now)
+      if(paced||this.syncActive(now)){
         this.enqueueVideoSync(buffer,kind,done,stamp,now)
         return
       }

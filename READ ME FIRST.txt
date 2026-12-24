@@ -1,29 +1,32 @@
-WEB SURFER  1.6
+WEB SURFER ULTRA  2.0
 Portable edition for 64-bit Windows
 
 What's in this folder
 
-  Start Web Surfer.bat          Double-click to run the app.
-  Troubleshoot Web Surfer.bat   Checks the package if something goes wrong.
-  READ ME FIRST.txt             This guide.
-  app                           The app itself. You never need to open it.
+  Start Web Surfer Ultra.bat         Double-click to run the app.
+  Troubleshoot Web Surfer Ultra.bat  Checks the package if something goes wrong.
+  READ ME FIRST.txt                  This guide.
+  app                                The app itself. You never need to open it.
 
 Start on your PC
 
 1. Extract the entire ZIP to a folder.
-2. Double-click “Start Web Surfer.bat” as your normal Windows user.
+2. Double-click “Start Web Surfer Ultra.bat” as your normal Windows user.
    It first asks whether to serve Web Surfer on your Tailscale network.
    Press N if you only use it on this PC, Y to turn Tailscale access on,
-   or A if it's already on. The window then shows this information.
+   or A if it's already on. It skips the question when it can see that
+   Tailscale already points here. The window then shows this information.
 
-  Web Surfer
+  Web Surfer Ultra
 
   On this PC     http://127.0.0.1:8787
   Private HTTPS  tailscale serve --bg 8787
 
   New devices on your tailnet are asked about here.
-  Type “devices” to see or revoke allowed devices.
-  Keep this window open. Press Ctrl+C to stop.
+  Keep this window open while you use Web Surfer.
+
+  devices  See or revoke allowed devices
+  exit     Stop Web Surfer
 
 3. Open http://127.0.0.1:8787 in your preferred browser. For remote-only
    use, skip this step and follow the Tailscale steps below.
@@ -36,6 +39,12 @@ asks Windows to open your default browser. Each session gets a separate
 temporary profile. The background processes may appear as “chrome.exe” in
 Task Manager. That is the executable name used by ungoogled-chromium.
 Use the launcher at the top of this folder, not chrome.exe itself.
+
+Moving from the earlier Web Surfer
+
+Ultra uses the same address, so bookmarks, shortcuts, allowed devices and the
+Tailscale setting carry over. For the same reason only one of the two can run
+at a time. Close the earlier one before you start Ultra.
 
 Use it from a phone, tablet or another PC
 
@@ -83,16 +92,61 @@ on a tab closes it. Alt+1 through Alt+8 select a tab. Alt+9 selects the last.
 Use the buttons if your device reserves a shortcut. Ctrl+T and Ctrl+W may
 control your outer browser. On a phone, swipe left or right across the bottom
 bar to change tabs. Tap the number to view, add or close tabs. Swipe down
-on the bar to reach content underneath. Tap the top-right × to bring it back.
+on the bar, or choose Menu > “Shrink bar to a circle,” to turn it into a small
+circle. Tap the circle to open the bar. Drag it anywhere on the screen, and it
+stays there next time. When you tap a text field, a keyboard button appears
+next to it.
 
 Ctrl+click or middle-click a regular link to open a background tab.
 Add Shift to switch to it immediately. Links that request a new window
 open in a Web Surfer tab when the site and browser allow it.
 
+Drag a tab to move it. Right-click a tab for more choices. Alt+Shift+T opens
+the last closed tab again.
+
 Each tab has its own history, page and scroll position. Tabs in one session
 share cookies. Only the selected tab streams pictures and sound. Media in
-background pages can continue advancing silently. Home affects the active
-tab. “End session” closes all the tabs in this viewer.
+background pages can continue advancing silently. “End session” closes all
+the tabs in this viewer at once.
+
+If the connection drops or you reload the outer page, your tabs stay open on
+the host for 5 minutes and come back as you left them. After that, or if the
+host restarts, the addresses open again but unsaved work in them is gone.
+
+Shortcuts
+
+  Ctrl+L  Address bar          Ctrl+F  Find on the page
+  Ctrl+R  Reload               F3      Next match (Shift for previous)
+  Ctrl+J  Downloads            Ctrl+H  History (not on a Mac)
+  Ctrl and + - 0  Zoom         Alt+Left, Alt+Right  Back and forward
+
+Use Command instead of Ctrl on a Mac. Ctrl with the wheel, or two fingers on
+a touch screen, also zooms. Zoom is remembered for each site.
+
+Copy, paste and files
+
+Copy and paste work both ways between your device and the page, with text,
+formatting and images. Use Ctrl+C, Ctrl+X and Ctrl+V (Command on a Mac), or
+right-click the page. On a touch screen, press and hold. “Copy image” in that
+menu copies the picture under the pointer. A site's own copy button also
+reaches your device. If your browser asks, allow clipboard access. If it
+refuses a copy, tap “Copy to this device” in the message that appears.
+
+When a page asks for a file, Web Surfer opens your device's file picker and
+sends what you choose. You can also drop files onto the part of the page that
+accepts them. Files up to 4 GB in total per session go to a temporary folder
+on the host PC. It is deleted when the session ends, or the next time Web
+Surfer starts if the window was closed abruptly.
+
+The page's clipboard is separate from the host PC's Windows clipboard.
+A page sees your device's clipboard only when you paste.
+
+Downloads
+
+Files that pages offer are fetched by the host and then saved by your own
+browser. The library lists them with their progress. You can also save a
+picture from the right-click menu, or the page as a PDF or an image from the
+menu. Files wait in a temporary folder on the host until the session ends.
 
 Viewing pages
 
@@ -100,14 +154,16 @@ Type a web address or search in either box. The outer title stays “Web Surfer.
 Press / on the home screen to focus search. Right-click a shortcut to edit it.
 Use the star to save an address and the menu to find bookmarks.
 Use the square-corners button for full screen. Press Escape or tap the faint
-close button at the top right to return. On a phone, swiping scrolls the page.
+close button at the top right to return. On a phone, full screen shrinks the
+bar to the circle. Swiping scrolls the page as if you were touching it, and a
+flick keeps gliding. Touch the page to stop it.
 Tap a text field and use the keyboard button or Menu, then “Show keyboard.”
 
 The viewer sends complete images of the active page. Balanced is the default.
-For slower connections, choose “Data saver” in Menu > Quality. “High” uses
+For slower connections, choose “Data saver” in Settings > Quality. “High” uses
 more bandwidth. If pages look green, doubled, striped or frozen, select
 “Compatibility” for lossless PNG screenshots at a lower frame rate.
-Hardware acceleration is off by default. Changing it in Menu restarts the
+Hardware acceleration is off by default. Changing it in Settings restarts the
 session and closes open tabs.
 The host pauses image and sound delivery while the viewer is hidden.
 Pages can keep running on the host during that time.
@@ -115,14 +171,16 @@ Pages can keep running on the host during that time.
 Adaptive 1080p is on by default. The stream fits the available screen,
 including after phone rotation. The short side targets 1080 pixels.
 Very narrow views are limited to 3840 pixels on the long side and 5x
-magnification. A sustained delivery backlog lowers the target to 720 or
-480 pixels. Stable delivery restores it in steps. The page keeps its layout.
+magnification. If the connection can't keep up, moving pictures drop to 720,
+480 or 360 pixels until it can. A page that stops moving is always sharp, and
+the page keeps its layout. Silent video is shown a fraction of a second late,
+to even out the network. Touching or typing turns that delay off.
 Turn off Adaptive 1080p to size the stream to the window instead.
 
 Supported media uses 48 kHz stereo audio. The viewer times video frames
 against the audio clock. Device output latency and network delays can vary.
 
-Save site data is optional. It saves cookies, local storage and IndexedDB
+“Stay signed in to sites” is optional. It saves cookies, local storage and IndexedDB
 on normal session close, up to 8 MiB per viewer. The host keeps an encrypted
 snapshot in %LOCALAPPDATA%\Web Surfer\Sites. The viewing browser stores its
 key for this Web Surfer address. Use one outer window per saved profile.
@@ -131,12 +189,16 @@ reloads the app. Bookmarks stay. Use it before clearing your browser storage.
 
 Ad and tracker blocking is built in and on by default. It uses Chromium's
 own network filter with the host list in app/blocker.mjs, so there is no
-extension to load and no restart when it is toggled. Reload open pages
+extension to load and no restart when it is toggled. To turn it off for one
+site only, use the lock in the address bar. Reload open pages
 after switching it. On-device playback is not filtered.
 
-Use “Dark mode” in the menu to switch between dark and light. Until you
-choose, Web Surfer follows your device's setting. Websites keep their own
-colors.
+Use “Dark mode” in Settings to switch between dark and light. Until you
+choose, Web Surfer follows your device's setting. Sites with both themes
+follow it too. “Darken every site” also recolors sites that are only light.
+
+Settings also has the search engine, history, and a backup of your bookmarks
+and settings that you can restore on another device.
 
 YouTube
 
@@ -162,22 +224,28 @@ The browser runs on your host with a temporary profile and uses its connection.
 The viewer sends input and receives pixels and audio. Web Surfer does not log
 keystrokes or save browsing history to an application database. Browsing is
 not anonymous. Treat the host PC as trusted. Close the viewer tab or choose
-“End session” to close temporary tabs. Save site data is optional. Reloading the
-outer page or losing the connection also ends that session. Bookmarks and
+“End session” to close temporary tabs. Closing the viewer without “End
+session” leaves its tabs open on the host for up to 5 minutes, so use “End
+session” on a shared device. History is kept in the viewing browser, not on
+the host. Bookmarks and
 shortcuts remain in that device’s browser storage.
 
 Each Web Surfer session supports up to 24 tabs. Up to four separate viewer
 sessions can run at once, subject to the host’s available memory and CPU.
-Sites requiring passkeys, protected video, browser extensions, native menus,
-devices or file transfers may not work. Some sites restrict automated
-browsers. The host streams audio from compatible HTML media. Some audio
-generated by scripts or protected by the site may be silent.
+Sites requiring passkeys, protected video, browser extensions, or devices
+may not work. Some sites restrict automated
+browsers. The host streams everything a tab plays, including games and web apps.
+Copy-protected media may still be silent.
+
+Websites can’t record your screen or other tabs, so screen sharing on video
+call sites does not work here. They also can’t use the host’s camera or
+microphone.
 
 Troubleshooting
 
-Run “Troubleshoot Web Surfer.bat” for local checks of the bundled browser files,
-the startup settings, tabs, controls, image colors, resizing, video playback
-and audio. These use local test pages, a generated tone and a recorded WebM
+Run “Troubleshoot Web Surfer Ultra.bat” for local checks of the bundled browser files,
+the startup settings, tabs, controls, image colors, resizing, video playback,
+audio, the clipboard, file and folder uploads, downloads and reconnecting. These use local test pages, a generated tone and a recorded WebM
 clip. The optional online test uses a fresh session. It types into Google,
 loads YouTube and checks whether the time counter on a public video advances.
 Consent prompts, sign-in requirements or network restrictions can stop a
@@ -193,7 +261,7 @@ Extract the entire ZIP into a new folder. If Windows security software
 blocks a file, check its report and verify the source. The app has no
 fallback that uses an installed browser.
 
-Some antivirus programs flag “Start Web Surfer.bat” by mistake because it
+Some antivirus programs flag “Start Web Surfer Ultra.bat” by mistake because it
 is an unsigned script. It contains no malicious code. It is plain text, so
 you can right-click it and choose Edit to read it. If your antivirus blocks
 it, add the Web Surfer folder to its exceptions list. Or start the app

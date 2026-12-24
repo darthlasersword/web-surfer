@@ -1,10 +1,11 @@
-// Audio from HTML media in a private Chromium execution world.
-// Only the Web Surfer server can see its private input and control channels.
-export async function captureSound(binding, codec = 'pcm') {
+// Everything one tab plays, taken from Chromium's own tab capture. That includes
+// script-generated sound, media from other sites and embedded frames.
+// Runs in a private helper page. Remote content can't reach it.
+export function captureSound(binding, codec = 'pcm') {
   let inFlight = 0
   const deliver = globalThis[binding]
   const useQoa = codec === 'qoa'
-  const activeElements = new Set()
+  let on = false
 
   // Lightweight QOA encoder (48 kHz stereo, 20-sample LMS slices, ~4.8x smaller than PCM).
   // Every 20 ms packet carries its initial LMS state in a 32-byte header so packet loss never drifts.
@@ -119,6 +120,8 @@ export async function captureSound(binding, codec = 'pcm') {
     return clockAnchor + sampleMs - samples * (1000 / 48000)
   }
 
+  // Keep the clock running through short pauses, so picture and sound stay matched.
+  const QUIET = 48000 * 4
   let silentStartWall = 0, silentSamples = 0, lastAudibleFrame = -1
   function flushSilence() {
     if (silentSamples > 0 && inFlight < 10) {
@@ -127,9 +130,10 @@ export async function captureSound(binding, codec = 'pcm') {
     silentSamples = 0
   }
   function handleChunk(buf, endFrame, samples, silent) {
+    if (!on) { silentSamples = 0; lastAudibleFrame = -1; return }
     const startWall = startWallAt(endFrame, samples)
     if (silent) {
-      if (!activeElements.size) { silentSamples = 0; return }
+      if (lastAudibleFrame < 0 || endFrame - lastAudibleFrame > QUIET) { silentSamples = 0; return }
       if (silentSamples === 0) silentStartWall = startWall
       silentSamples += samples
       if (silentSamples >= 3840) flushSilence()
@@ -218,48 +222,27 @@ export async function captureSound(binding, codec = 'pcm') {
     })().catch(err => { ready = null; throw err })
     return ready
   }
-  async function sound(el, stream) {
-    const tracks = stream.getAudioTracks()
-    if (!tracks.length) return false
-    const ctx = await setup()
-    const src = ctx.createMediaStreamSource(new MediaStream(tracks))
-    // captureStream supplies audio before the player's mute and volume controls.
-    const gain = ctx.createGain()
-    const sync = () => {
-      const audible = !el.muted && !el.paused && !el.ended && el.volume > 0 && tracks[0].readyState === 'live'
-      gain.gain.value = audible ? el.volume : 0
-      if (audible) activeElements.add(el)
-      else activeElements.delete(el)
+  return {
+    // Chromium picks the tab by its title. See sound.mjs.
+    async start() {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {width: 64, height: 64, frameRate: 1},
+        audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2}
+      })
+      // Pictures come from the screencast. Only the sound is needed here.
+      for (const track of stream.getVideoTracks()) track.stop()
+      const track = stream.getAudioTracks()[0]
+      if (!track) throw Error('No tab audio')
+      track.addEventListener('ended', () => postRaw('E'))
+      const ctx = await setup()
+      ctx.createMediaStreamSource(new MediaStream([track])).connect(ctx.tap)
+      await ctx[on ? 'resume' : 'suspend']()
+    },
+    // A tab nobody is listening to costs nothing. Its clock restarts with it.
+    async use(value) {
+      on = value
+      if (value) clockAnchor = null
+      if (ready) await (await ready)[value ? 'resume' : 'suspend']()
     }
-    const events = ['volumechange', 'playing', 'pause', 'ended', 'emptied']
-    for (const event of events) el.addEventListener(event, sync)
-    sync()
-    src.connect(gain).connect(ctx.tap)
-    tracks[0].addEventListener('ended', () => {
-      activeElements.delete(el)
-      for (const event of events) el.removeEventListener(event, sync)
-      src.disconnect()
-      gain.disconnect()
-    }, {once: true})
-    await ctx.resume()
-    return true
   }
-  const connected = new WeakMap(), waiting = new WeakSet()
-  async function listen(el) {
-    if (!(el instanceof HTMLMediaElement) || !el.captureStream || el.paused) return
-    try {
-      let s = connected.get(el)
-      if (s && (s.getAudioTracks().some(t => t.readyState === 'live') || waiting.has(s) && s.active)) return
-      s = el.captureStream()
-      // Never stop video tracks. A video using srcObject can share the
-      // original track with its captured stream, which would freeze playback.
-      connected.set(el, s)
-      if (!s.getAudioTracks().length) {
-        waiting.add(s)
-        s.addEventListener('addtrack', e => { if (e.track.kind === 'audio') { waiting.delete(s); sound(el, s).catch(() => {}) } })
-      } else await sound(el, s)
-    } catch {}
-  }
-  addEventListener('playing', e => listen(e.target), true)
-  document.querySelectorAll('video,audio').forEach(listen)
 }

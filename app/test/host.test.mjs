@@ -4,7 +4,8 @@ import {once} from 'node:events'
 import {WebSocket} from 'ws'
 import {address,size} from '../public/navigation.mjs'
 import {createHost,access} from '../server.mjs'
-import {createGate} from '../devices.mjs'
+import {createGate,startConsole} from '../devices.mjs'
+import {PassThrough} from 'node:stream'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {rmSync} from 'node:fs'
@@ -57,9 +58,11 @@ test('Static files and live sockets share a port, remote devices approved before
   const site=await fetch(origin)
   assert.equal(site.status,200)
   const html=await site.text()
-  assert.match(html,/<title>Web Surfer<\/title>/)
+  assert.match(html,/<title>Web Surfer Ultra<\/title>/)
   assert.match(html,/id="tabs" role="tablist"/)
   assert.match(html,/id="newTab"/)
+  const ids=[...html.matchAll(/ id="([^"]+)"/g)].map(m=>m[1])
+  assert.deepEqual(ids.filter((id,i)=>ids.indexOf(id)!==i),[],'Every id is used once')
   assert.match(html,/value="safe">Compatibility/)
   assert.match(html,/id="device"/)
   assert.match(site.headers.get('content-security-policy'),/frame-src https:\/\/www.youtube-nocookie.com;/)
@@ -102,6 +105,46 @@ test('Static files and live sockets share a port, remote devices approved before
   next=once(ws,'close')
   gate.revoke(0)
   assert.equal((await next)[0],1008)
+})
+test('A viewer can check that the connection is still alive',async t=>{
+  const app=createHost()
+  t.after(()=>app.stop())
+  app.server.listen(0,'127.0.0.1')
+  await once(app.server,'listening')
+  const host='127.0.0.1:'+app.server.address().port
+  const ws=new WebSocket('ws://'+host+'/live',{origin:'http://'+host})
+  await once(ws,'open')
+  ws.send('{"type":"ping"}')
+  assert.equal(String((await once(ws,'message'))[0]),'{"type":"pong"}')
+  ws.close()
+})
+test('The host window keeps its prompt, asks about devices and exits',async t=>{
+  const input=Object.assign(new PassThrough(),{isTTY:true,setRawMode(){}}),output=Object.assign(new PassThrough(),{isTTY:true,columns:100})
+  let text=''
+  output.on('data',d=>text+=d)
+  const type=async keys=>{text='';input.write(keys);await new Promise(r=>setTimeout(r,20));return text.replace(/\x1b\[[\d;]*[A-Za-z]/g,'')}
+  const gate=createGate({file:join(tmpdir(),'web-surfer-test-console-'+process.pid+'.json')})
+  const term=startConsole(gate,{input,output})
+  t.after(()=>{term.close();rmSync(join(tmpdir(),'web-surfer-test-console-'+process.pid+'.json'),{force:true})})
+  term.start()
+  assert.match(await type(''),/^(> )?$/)
+  assert.match(await type('hello\r'),/exit +Stop Web Surfer[\s\S]*\n> $/)
+  assert.match(await type('\r'),/\n> $/)
+  assert.match(await type('devices\r'),/No devices are allowed yet[\s\S]*\n> $/)
+  await type('half typed')
+  text=''
+  const answer=gate.request({id:'ip:1',ip:'100.64.0.9',name:'phone'})
+  await new Promise(r=>setTimeout(r,20))
+  assert.match(text.replace(/\x1b\[[\d;]*[A-Za-z]/g,''),/phone[\s\S]*Allow it\? \(y\/n\): $/)
+  assert.match(await type('maybe\r'),/Allow it\? \(y\/n\): $/)
+  assert.match(await type('y\r'),/Allowed\.[\s\S]*\n> $/)
+  assert.equal(await answer,true)
+  let stopped=0
+  const stop=()=>stopped++
+  process.once('SIGINT',stop)
+  await type('exit\r')
+  process.removeListener('SIGINT',stop)
+  assert.equal(stopped,1)
 })
 test('Direct YouTube mode accepts only normal YouTube IDs and hostnames',async()=>{
   const {youtubeId}=await import('../public/navigation.mjs')
@@ -159,19 +202,26 @@ test('A slow decoder skips stale images and acknowledges each frame once',async(
   assert.deepEqual(acks.sort(),[1,2,3])
 })
 
-test('Adaptive stream tolerates a spike, steps down under pressure and recovers',async()=>{
+test('Moving pictures get lighter when they queue up, recover slowly, and never change the page size',async()=>{
   const {Display}=await import('../display.mjs')
-  const owner={hd:true,target:1080,ws:{bufferedAmount:0},async adapt(_,level){this.target=level}}
-  const d=new Display({owner,cdp:{on(){}}})
+  const viewport={width:1080,height:2160},casts=[]
+  const owner={hd:true,target:1080,viewport,profile:{jpeg:82},ws:{bufferedAmount:0}}
+  const d=new Display({owner,cdp:{on(){},async send(m,p){if(m==='Page.startScreencast')casts.push(p.maxWidth)}}})
+  d.running=true
+  d.motion()
   let now=0
-  async function feed(count,delay,expected){
-    for(let i=0;i<count;i++){d.measure(now+=100,delay);await Promise.resolve()}
-    assert.equal(owner.target,expected)
-  }
-  await feed(1,400,1080)
-  await feed(15,20,1080)
-  await feed(14,400,720)
-  await feed(14,400,480)
-  await feed(66,20,720)
-  await feed(66,20,1080)
+  const feed=(count,late)=>{for(let i=0;i<count;i++)d.measure(now+=33,typeof late==='function'?late(i):late)}
+  feed(60,i=>i===5);assert.equal(owner.target,1080,'one late picture is not a trend')
+  const drop=()=>{const from=owner.target;for(let i=0;i<60&&owner.target===from;i++)feed(1,true)}
+  drop();assert.equal(owner.target,720)
+  drop();assert.equal(owner.target,480)
+  feed(60,false);assert.equal(owner.target,480,'two good seconds are not enough to step up')
+  feed(150,false);assert.equal(owner.target,720)
+  drop();assert.equal(owner.target,480)
+  feed(250,false);assert.equal(owner.target,480,'waits longer after a failed step up')
+  assert.deepEqual(casts,[1080,720,480,720,480])
+  assert.deepEqual(owner.viewport,viewport)
+  await new Promise(r=>setTimeout(r,320))
+  assert.equal(casts.at(-1),1080,'a page that stops moving is sharp again')
+  await d.stop()
 })

@@ -7,7 +7,7 @@ import {join} from 'node:path'
 import readline from 'node:readline'
 
 const defaultFile=join(process.env.LOCALAPPDATA||homedir(),'Web Surfer','devices.json')
-const clean=(v,max=60)=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,max):''
+const clean=(v,max=60)=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,max):''
 
 // Ask Tailscale which machine owns a tailnet address. Fails quietly if Tailscale isn't reachable.
 const whoisCache=new Map()
@@ -98,27 +98,39 @@ export function createGate({file=defaultFile,ask=async()=>false}={}){
 // The host window: answers approval questions and offers a small menu to revoke access.
 export function startConsole(gate,{input=process.stdin,output=process.stdout}={}){
   if(!input.isTTY){
-    gate.ask=device=>{console.log('\n  '+describe(device)+'\n  wants access, but this window can’t take answers. Run Start Web Surfer.bat to approve devices.\n');return false}
-    return {close(){}}
+    gate.ask=device=>{console.log('\n  '+describe(device)+'\n  wants access, but this window can’t take answers. Run Start Web Surfer Ultra.bat to approve devices.\n');return false}
+    return {start(){},close(){}}
   }
   const rl=readline.createInterface({input,output})
   const queue=[]
   let current=null
+  let started=false
+  // Let readline own the last line, so it stays put while you type and delete.
+  function line(text){
+    const lines=text.split('\n'),last=lines.pop()
+    if(rl.line)rl.write(null,{ctrl:true,name:'e'}),rl.write(null,{ctrl:true,name:'u'})
+    readline.cursorTo(output,0);readline.clearScreenDown(output)
+    if(lines.length)output.write(lines.join('\n')+'\n')
+    rl.setPrompt(last);rl.prompt()
+  }
   function next(){
-    if(current||!queue.length)return
-    current=queue.shift()
-    output.write(current.text)
+    if(current)return
+    current=queue.shift()||null
+    if(current)line(current.text)
+    else if(started)line('> ')
   }
   function prompt(text,handle){queue.push({text,handle});next()}
   rl.on('line',line=>{
     const answer=line.trim().toLowerCase()
     if(current){
       const done=current.handle(answer)
-      if(done===false){output.write(current.text.split('\n').at(-1));return}
+      if(done===false){rl.prompt();return}
       current=null;next();return
     }
-    if(['d','devices','menu'].includes(answer))return menu()
-    if(answer)output.write('  Type “devices” to see or revoke allowed devices.\n')
+    if(['exit','quit'].includes(answer)){output.write('  Stopping Web Surfer…\n');process.emit('SIGINT');return}
+    if(['d','devices','menu'].includes(answer))menu()
+    else if(answer)output.write('\n  devices  See or revoke allowed devices\n  exit     Stop Web Surfer\n\n')
+    next()
   })
   function menu(){
     const list=gate.list()
@@ -141,5 +153,5 @@ export function startConsole(gate,{input=process.stdin,output=process.stdout}={}
     })
   })
   rl.on('SIGINT',()=>process.emit('SIGINT'))
-  return rl
+  return {start(){started=true;next()},close(){rl.close()}}
 }

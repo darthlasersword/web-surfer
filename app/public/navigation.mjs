@@ -1,14 +1,23 @@
-export function address(raw, search = true) {
+export const engines={
+  google:['Google','https://www.google.com/search?q='],
+  duckduckgo:['DuckDuckGo','https://duckduckgo.com/?q='],
+  brave:['Brave','https://search.brave.com/search?q='],
+  bing:['Bing','https://www.bing.com/search?q='],
+  startpage:['Startpage','https://www.startpage.com/sp/search?query=']
+}
+export function address(raw, search = true, engine = 'google') {
   const value = String(raw ?? '').trim()
   if (!value || value.length > 8192) return ''
   const web = /^https?:\/\//i.test(value)
   const local = /^(localhost|127(?:\.\d+){3}|\[::1\])(:\d+)?([/?#]|$)/i.test(value)
+  // Routers, printers and other things at home rarely have a certificate.
+  const home = /^(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(:\d+)?([/?#]|$)/.test(value)
   const host = /^[^\s:/?#]+:\d+([/?#]|$)/.test(value)
   if (!web && !host && /^[a-z][\w+.\-]*:/i.test(value)) return ''
   if (!web && !host && !local && !/^(?:[^\s./?#]+\.)+[^\s./?#]+(?:[/?#]|$)|^\[[\da-f:]+\]/i.test(value))
-    return search ? 'https://www.google.com/search?q=' + encodeURIComponent(value) : ''
+    return search ? (engines[engine] || engines.google)[1] + encodeURIComponent(value) : ''
   try {
-    const url = new URL(web ? value : (local ? 'http://' : 'https://') + value)
+    const url = new URL(web ? value : (local || home ? 'http://' : 'https://') + value)
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) return ''
     return url.href
   } catch { return '' }

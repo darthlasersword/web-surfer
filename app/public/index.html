@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#1b1b1d">
-<title>Web Surfer</title>
+<title>Web Surfer Ultra</title>
 <link rel="icon" href="/wave.svg">
 <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
 <script src="/boot.js"></script>
@@ -34,6 +34,18 @@
   <symbol id="saveIcon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></symbol>
   <symbol id="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></symbol>
   <symbol id="chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="unlocked" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19ZM12 10v4.5m0 2.7v.1"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 4v11m-5-4.5 5 5 5-5M5 20h14"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.800v3m0 12.400v3M2.8 12h3m12.4 0h3M5.5 5.500l2.1 2.100m8.8 8.8 2.1 2.100m0-13-2.1 2.100m-8.8 8.8-2.1 2.1"/></symbol>
+  <symbol id="pencil" viewBox="0 0 24 24"><path d="m4 20 1-4.500L16.5 4 20 7.5 8.5 19Z"/></symbol>
+  <symbol id="sheet" viewBox="0 0 24 24"><path d="M6 3h8l4.5 4.500V21H6ZM14 3v5h4.500M9 13h6m-6 3.500h6"/></symbol>
+  <symbol id="camera" viewBox="0 0 24 24"><path d="M3 8q0-1.5 1.5-1.500h3L9 4h6l1.5 2.500h3Q21 6.5 21 8v10q0 1.5-1.5 1.500h-15Q3 19.5 3 18Z"/><circle cx="12" cy="12.8" r="3.5"/></symbol>
+  <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 3v9M6.5 7a8 8 0 1 0 11 0"/></symbol>
 </svg>
 <nav id="strip" aria-label="Browser tabs">
   <div id="tabs" role="tablist" aria-label="Tabs"></div>
@@ -45,12 +57,14 @@
   <button id="reload" title="Reload" aria-label="Reload"><svg><use href="#again"/></svg></button>
   <button id="home" title="Home" aria-label="Home"><svg><use href="#house"/></svg></button>
   <form id="bar" role="search">
-    <svg aria-hidden="true"><use href="#globe"/></svg>
+    <button id="site" type="button" title="About this site" aria-label="About this site" aria-expanded="false"><svg aria-hidden="true"><use href="#globe"/></svg></button>
     <input type="text" id="address" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" enterkeyhint="go" aria-label="Address bar" placeholder="Search or enter a URL">
     <button id="device" type="button" hidden><img src="/youtube.svg" alt=""><span>Play on this device</span></button>
+    <button id="zoomed" type="button" title="Reset zoom" hidden></button>
     <button id="bookmark" type="button" title="Bookmarks" aria-label="Bookmarks"><svg><use href="#star"/></svg></button>
   </form>
   <button id="typeHere" hidden aria-label="Show keyboard" title="Show keyboard"><svg><use href="#keyboard"/></svg></button>
+  <button id="downloads" title="Downloads" aria-label="Downloads" hidden><svg><use href="#download"/></svg></button>
   <button id="full" title="Full screen" aria-label="Full screen"><svg><use href="#expand"/></svg></button>
   <button id="tabCount" aria-label="Tabs" aria-expanded="false" aria-controls="strip"><span>1</span></button>
   <button id="more" title="Menu" aria-label="Menu" aria-expanded="false"><svg><use href="#dots"/></svg></button>
@@ -59,10 +73,10 @@
 <main id="page" role="tabpanel">
   <section id="start">
     <div class="panel">
-      <h1><img src="/wave.svg" alt="">Web Surfer</h1>
+      <h1><img src="/wave.svg" alt="">Web Surfer <b>Ultra</b></h1>
       <form id="search" role="search">
         <svg aria-hidden="true"><use href="#glass"/></svg>
-        <input id="query" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search Google or type a URL" aria-label="Search Google or type a URL" enterkeyhint="go">
+        <input id="query" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search or type a URL" aria-label="Search or type a URL" enterkeyhint="go">
         <button aria-label="Go" title="Go"><svg><use href="#enter"/></svg></button>
       </form>
       <div id="links" aria-label="Shortcuts"></div>
@@ -73,24 +87,82 @@
   <textarea id="keys" aria-label="Type on the remote page" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
   <div id="wait" hidden><span class="spinner"></span><span id="waiting">Opening page…</span></div>
   <div id="issue" hidden><strong>Couldn’t open this page</strong><span id="reason"></span><div><button id="tryVideo" hidden>Play on this device</button><button id="retry" class="primary">Try again</button><button id="return">Home</button></div></div>
+  <form id="find" role="search" hidden>
+    <input id="findText" type="text" placeholder="Find in page" aria-label="Find in page" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <span id="findCount" role="status"></span>
+    <button id="findPrev" type="button" title="Previous (Shift+Enter)" aria-label="Previous match"><svg><use href="#up"/></svg></button>
+    <button id="findNext" title="Next (Enter)" aria-label="Next match"><svg><use href="#down"/></svg></button>
+    <button id="findClose" type="button" title="Close (Esc)" aria-label="Close find"><svg><use href="#x"/></svg></button>
+  </form>
+  <div id="ask" role="dialog" aria-labelledby="askTitle" aria-describedby="askBody" hidden>
+    <form id="askForm" class="card" autocomplete="off">
+      <h2 id="askTitle"></h2>
+      <p id="askBody"></p>
+      <input id="askText" type="text" aria-label="Answer" autocomplete="off" hidden>
+      <input id="askUser" type="text" aria-label="User name" placeholder="User name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" hidden>
+      <input id="askPass" type="password" aria-label="Password" placeholder="Password" autocomplete="off" hidden>
+      <div class="actions"><button id="askClose" type="button" class="quiet" hidden>Close tab</button><button id="askNo" type="button">Cancel</button><button id="askYes" class="primary">OK</button></div>
+    </form>
+  </div>
+  <div id="link" role="status" hidden><span class="spinner"></span><span id="linkText">Reconnecting…</span><button id="linkNow" type="button">Try now</button></div>
   <button id="leave" aria-label="Exit full screen" title="Exit full screen" hidden><svg><use href="#x"/></svg></button>
 </main>
+<aside id="library" aria-label="Library" hidden>
+  <div class="top">
+    <div id="librarySections" role="tablist" aria-label="Library">
+      <button role="tab" data-section="bookmarks">Bookmarks</button><button role="tab" data-section="history">History</button><button role="tab" data-section="downloads">Downloads</button>
+    </div>
+    <button id="libraryClose" class="tool" title="Close" aria-label="Close library"><svg><use href="#x"/></svg></button>
+  </div>
+  <div class="searchRow"><input id="librarySearch" type="search" placeholder="Search" aria-label="Search the library" autocomplete="off" spellcheck="false"><button id="libraryClear" type="button" hidden>Clear all</button></div>
+  <div id="libraryList"></div>
+</aside>
+<div id="suggest" role="listbox" aria-label="Suggestions" hidden></div>
+<div id="orb" hidden>
+  <button id="orbKeys" hidden aria-label="Show keyboard" title="Show keyboard"><svg><use href="#keyboard"/></svg></button>
+  <button id="orbOpen" aria-label="Show address bar" title="Show address bar. Drag to move"><span></span></button>
+</div>
 <div id="menu" class="flyout" hidden>
   <button id="watch" hidden>Play on this device</button>
   <button id="mobileHome"><svg><use href="#house"/></svg>Home</button>
+  <div class="zoom" role="group" aria-label="Zoom"><svg><use href="#glass"/></svg><span>Zoom</span><button id="zoomOut" title="Zoom out (Ctrl+−)" aria-label="Zoom out"><svg><use href="#minus"/></svg></button><button id="zoomReset" title="Reset zoom (Ctrl+0)">100%</button><button id="zoomIn" title="Zoom in (Ctrl++)" aria-label="Zoom in"><svg><use href="#plus"/></svg></button></div>
+  <button id="findOpen"><svg><use href="#glass"/></svg>Find in page<kbd>Ctrl+F</kbd></button>
+  <hr>
   <button id="saved"><svg><use href="#star"/></svg>Bookmarks</button>
+  <button id="historyOpen"><svg><use href="#clock"/></svg>History</button>
+  <button id="downloadsOpen"><svg><use href="#download"/></svg>Downloads</button>
+  <hr>
+  <button id="pdf"><svg><use href="#sheet"/></svg>Save as PDF</button>
+  <button id="shot"><svg><use href="#camera"/></svg>Save screenshot</button>
   <button id="sound"><svg><use href="#volume"/></svg><span>Mute audio</span></button>
   <button id="kb"><svg><use href="#keyboard"/></svg>Show keyboard</button>
+  <button id="shrink"><svg><use href="#down"/></svg>Shrink bar to a circle</button>
   <button id="fullscreen"><svg><use href="#expand"/></svg>Full screen</button>
-  <label><svg><use href="#sliders"/></svg>Quality<select id="quality" aria-label="Streaming quality"><option value="auto">Balanced</option><option value="fast">Data saver</option><option value="clear">High</option><option value="safe">Compatibility</option></select></label>
-  <button id="hd" role="switch" aria-checked="true" title="Fits the screen and adapts to connection speed"><svg><use href="#expand"/></svg><span>Adaptive 1080p</span><i class="switch" aria-hidden="true"></i></button>
-  <button id="gpu" role="switch" aria-checked="false"><svg><use href="#chip"/></svg><span>Hardware accel</span><i class="switch" aria-hidden="true"></i></button>
-  <button id="block" role="switch" aria-checked="false"><svg><use href="#shield"/></svg><span>Block ads &amp; trackers</span><i class="switch" aria-hidden="true"></i></button>
-  <button id="sites" role="switch" aria-checked="false"><svg><use href="#saveIcon"/></svg><span>Save site data</span><i class="switch" aria-hidden="true"></i></button>
-  <button id="dark" role="switch" aria-checked="true"><svg><use href="#moon"/></svg><span>Dark mode</span><i class="switch" aria-hidden="true"></i></button>
-  <button id="edit">Edit shortcuts</button>
-  <div class="session"><button id="disconnect">End session</button><button id="wipe" title="Clear all Web Surfer cookies and site data, then restart">Clear &amp; restart</button></div>
+  <hr>
+  <button id="settingsOpen"><svg><use href="#gear"/></svg>Settings</button>
+  <button id="disconnect"><svg><use href="#power"/></svg>End session</button>
 </div>
+<div id="siteInfo" class="flyout" hidden>
+  <p id="siteName"></p><p id="siteState"></p>
+  <button id="siteBlock" role="switch" aria-checked="true"><svg><use href="#shield"/></svg><span>Block ads here</span><i class="switch" aria-hidden="true"></i></button>
+</div>
+<div id="tabMenu" class="flyout" hidden>
+  <button id="tabReload">Reload</button><button id="tabDuplicate">Duplicate</button><hr>
+  <button id="tabClose">Close</button><button id="tabOthers">Close other tabs</button><button id="tabReopen">Reopen closed tab</button>
+</div>
+<div id="context" class="flyout" hidden>
+  <button id="openLink">Open link in new tab</button>
+  <button id="copyLink">Copy link address</button>
+  <button id="lookUp">Search for selection</button>
+  <button id="cut">Cut</button>
+  <button id="copy">Copy</button>
+  <button id="paste">Paste</button>
+  <button id="copyImage">Copy image</button>
+  <button id="saveImage">Save image</button>
+</div>
+<div id="shade" hidden><div id="picker"></div></div>
+<input id="restore" type="file" accept=".json,application/json" aria-label="Backup file" hidden>
+<input id="pick" type="file" aria-label="Files to upload" hidden>
 <dialog id="popup">
   <div class="heading"><h2></h2><button id="cancel" aria-label="Close"><svg><use href="#x"/></svg></button></div>
   <div id="list"></div>
@@ -98,9 +170,40 @@
     <label id="nameField">Name<input id="name" maxlength="32" autocomplete="off" required></label>
     <label id="urlField">URL<input id="url" placeholder="https://example.com" autocomplete="off" autocapitalize="off" required></label>
     <p id="prompt" hidden></p>
+    <progress id="sent" max="1" value="0" aria-label="Upload progress" hidden></progress>
     <div id="feedback" role="alert"></div>
     <div class="actions"><button id="remove" type="button">Remove</button><button id="dismiss" type="button" hidden>Cancel</button><button id="save" class="primary">Save</button></div>
   </form>
+</dialog>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="heading"><h2 id="settingsTitle">Settings</h2><button id="settingsClose" class="tool" aria-label="Close"><svg><use href="#x"/></svg></button></div>
+  <h3>Look</h3>
+  <div class="group">
+    <button id="dark" role="switch" aria-checked="false"><svg><use href="#moon"/></svg><span>Dark mode<small>Sites that offer both themes follow this</small></span><i class="switch" aria-hidden="true"></i></button>
+    <button id="darken" role="switch" aria-checked="false"><svg><use href="#sheet"/></svg><span>Darken every site<small>Also recolors sites that only have a light theme</small></span><i class="switch" aria-hidden="true"></i></button>
+  </div>
+  <h3>Picture</h3>
+  <div class="group">
+    <label><svg><use href="#sliders"/></svg><span>Quality<small>Data saver suits slow connections. Compatibility fixes odd colors</small></span><select id="quality" aria-label="Streaming quality"><option value="auto">Balanced</option><option value="fast">Data saver</option><option value="clear">High</option><option value="safe">Compatibility</option></select></label>
+    <button id="hd" role="switch" aria-checked="false"><svg><use href="#expand"/></svg><span>Adaptive 1080p<small>Fits the screen and adjusts to your connection</small></span><i class="switch" aria-hidden="true"></i></button>
+    <button id="gpu" role="switch" aria-checked="false"><svg><use href="#chip"/></svg><span>Hardware acceleration<small>Uses the PC’s graphics card. Restarts the browser</small></span><i class="switch" aria-hidden="true"></i></button>
+  </div>
+  <h3>Search and privacy</h3>
+  <div class="group">
+    <label><svg><use href="#glass"/></svg><span>Search with</span><select id="engine" aria-label="Search engine"></select></label>
+    <button id="block" role="switch" aria-checked="false"><svg><use href="#shield"/></svg><span>Block ads and trackers<small>Turn it off for one site from the lock in the address bar</small></span><i class="switch" aria-hidden="true"></i></button>
+    <button id="sites" role="switch" aria-checked="false"><svg><use href="#saveIcon"/></svg><span>Stay signed in to sites<small>Keeps cookies and site data, encrypted, on the PC</small></span><i class="switch" aria-hidden="true"></i></button>
+    <button id="remember" role="switch" aria-checked="false"><svg><use href="#clock"/></svg><span>Remember history<small>Keeps it in this browser after the window closes</small></span><i class="switch" aria-hidden="true"></i></button>
+  </div>
+  <h3>Shortcuts and backup</h3>
+  <div class="group">
+    <button id="edit"><svg><use href="#pencil"/></svg><span>Edit home screen shortcuts</span></button>
+    <button id="export"><svg><use href="#download"/></svg><span>Back up bookmarks and settings</span></button>
+    <button id="import"><svg><use href="#sheet"/></svg><span>Restore a backup</span></button>
+  </div>
+  <h3 id="keyHead">Keyboard</h3>
+  <dl id="keyList"></dl>
+  <div class="group"><button id="wipe"><svg><use href="#again"/></svg><span>Clear &amp; restart<small>Erases cookies and site data. Bookmarks stay</small></span></button></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
 </body>

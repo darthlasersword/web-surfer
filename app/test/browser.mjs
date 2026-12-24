@@ -128,6 +128,7 @@ try{
     await v.play()
   })
   await sleep(1500)
+  await waitFor(()=>stats.peak>500) // Sound joins a new tab a moment later on a busy PC.
   console.log('Media test',stats,'Video frames',stats.frames-before)
   assert(stats.frames>before+4)
   assert(stats.peak>500)
@@ -135,7 +136,7 @@ try{
     const video=p.locator('video').first()
     for(const setting of [{muted:true},{muted:false,volume:0}]){
       await video.evaluate((v,props)=>Object.assign(v,props),setting)
-      await sleep(180) // Allow already sent packets to drain.
+      await sleep(500) // Allow already sent packets to drain.
       const {audio,frames}=stats
       await sleep(300)
       assert.equal(stats.audio,audio,'Silent video sent audio')

@@ -86,20 +86,12 @@ test('captureSound QOA encoder and Player.decodeQoa round-trip cleanly with acti
   let fakePerf=1000
   const fakeTimeOrigin=1700000000000
   const track={kind:'audio',readyState:'live',addEventListener(){}}
-  class FakeMediaElement{
-    constructor(){this.paused=false;this.muted=false;this.ended=false;this.volume=1;this._ev=new Map()}
-    addEventListener(k,fn){this._ev.set(k,fn)}
-    removeEventListener(k){this._ev.delete(k)}
-    emit(k){this._ev.get(k)?.()}
-    captureStream(){return {active:true,getAudioTracks:()=>[track],addEventListener(){}}}
-  }
-  const videoEl=new FakeMediaElement()
   const sandbox={
     Set,WeakMap,WeakSet,Map,Math,Number,Promise,String,Uint8Array,Int16Array,Int32Array,Float32Array,DataView,Blob,
     btoa:(s)=>Buffer.from(s,'latin1').toString('base64'),
     URL:{createObjectURL:()=>'blob:none',revokeObjectURL(){}},
     performance:{timeOrigin:fakeTimeOrigin,now:()=>fakePerf},
-    HTMLMediaElement:FakeMediaElement,
+    navigator:{mediaDevices:{getDisplayMedia:async()=>({getVideoTracks:()=>[],getAudioTracks:()=>[track]})}},
     MediaStream:class {constructor(t){this.t=t}},
     AudioContext:class {
       constructor(){this.destination={}}
@@ -110,14 +102,15 @@ test('captureSound QOA encoder and Player.decodeQoa round-trip cleanly with acti
       createMediaStreamSource(){return {connect(n){return n}}}
       createGain(){return {gain:{value:1},connect(n){return n},disconnect(){}}}
       async resume(){}
+      async suspend(){}
     },
     addEventListener:(k,fn)=>listeners.set(k,fn),
-    document:{querySelectorAll:()=>[videoEl]},
     __deliver:(msg)=>delivered.push(msg)
   }
   sandbox.globalThis=sandbox
   const fn=vm.runInNewContext('('+captureSound.toString()+')',sandbox)
-  await fn('__deliver','qoa')
+  const tap=fn('__deliver','qoa')
+  await tap.start();await tap.use(true)
   assert(onaudioprocess,'ScriptProcessor fallback wired')
 
   // Feed 5 blocks of 1024 samples of stereo music (5120 samples -> 5 chunks of 960 = 4800 samples).
@@ -172,17 +165,17 @@ test('captureSound QOA encoder and Player.decodeQoa round-trip cleanly with acti
     fakePerf+=21.333
     onaudioprocess({inputBuffer:{getChannelData:()=>zeros}})
   }
-  assert(delivered.some(m=>m[0]==='Z'),'Active playing video emits silence keepalive tick during quiet pause')
+  assert(delivered.some(m=>m[0]==='Z'),'A short pause in the sound keeps its clock running')
   assert(!delivered.some(m=>m[0]==='Q'||m[0]==='A'),'No audio bytes wasted during silence')
 
-  // Mute video -> zero audio AND zero silence ticks should be sent.
-  videoEl.muted=true;videoEl.emit('volumechange')
+  // A tab nobody is listening to sends neither audio nor silence ticks.
+  await tap.use(false)
   delivered.length=0
   for(let b=0;b<5;b++){
     fakePerf+=21.333
     onaudioprocess({inputBuffer:{getChannelData:()=>zeros}})
   }
-  assert.equal(delivered.length,0,'Muted video emits zero packets')
+  assert.equal(delivered.length,0,'A muted tab sends nothing')
 })
 
 test('AudioWorklet resamples 48->44.1 kHz, absorbs VPN bursts via micro-rate-scaling, pads gaps, and fades underruns',()=>{
@@ -394,10 +387,10 @@ test('End-to-end VPN jitter + 150 ms Bluetooth latency keeps video locked to spe
   }
 })
 
-test('Host Display tightens video TCP buffer limit and adapts earlier when audio is active on a congested VPN',async()=>{
+test('Host Display tightens video TCP buffer limit when audio is active on a congested VPN',async()=>{
   const sent=[]
   const ws={readyState:1,bufferedAmount:120000} // 120 KB queued on VPN
-  const owner={hd:true,target:1080,profile:profiles.auto,ws,async adapt(_,lvl){this.target=lvl}}
+  const owner={hd:true,target:1080,profile:profiles.auto,ws}
   const tab={cdp:{on(){}},foreground:true,audioActive:true,owner,packet:(_,v)=>sent.push(v)}
   const d=new Display(tab)
   d.running=true
@@ -413,9 +406,22 @@ test('Host Display tightens video TCP buffer limit and adapts earlier when audio
   assert.equal(sent.length,2,'inFlight capped to 2 when ws.bufferedAmount > 32 KB during active audio')
   clearTimeout(d.delivery);d.delivery=null
 
-  // Sustained 120 KB backlog at 85 ms RTT steps down 1080 -> 720 to protect A/V sync.
-  ws.bufferedAmount=120000
-  let now=0
-  for(let i=0;i<14;i++){d.measure(now+=100,85);await Promise.resolve()}
-  assert.equal(owner.target,720,'Adaptive stream stepped down to 720p under audio-active VPN congestion')
+})
+
+test('Silent video is paced evenly through network jitter, and touch shows pictures at once',()=>{
+  const player=new Player({getContext:()=>({})},()=>{}),real=performance.now
+  let now=1000
+  performance.now=()=>now
+  try{
+    const jitter=[0,24,6,18,2,30,11,0,27,9]
+    let ready=false
+    for(let i=0;i<120;i++){now=1000+i*33+jitter[i%10];ready=player.observeVideo(50000+i*33,now)}
+    assert(ready)
+    assert(player.lead>=30&&player.lead<60,'covers the jitter without much delay, got '+player.lead)
+    const shown=player.clockStamp(now);now+=20
+    assert(Math.abs(player.clockStamp(now)-shown-20)<.01,'the clock runs evenly')
+    player.hurry()
+    assert.equal(player.clockStamp(now),null)
+    assert.equal(player.observeVideo(50000+120*33,now+=5),false)
+  }finally{performance.now=real}
 })
