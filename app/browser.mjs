@@ -13,7 +13,7 @@ import {Downloads} from './downloads.mjs'
 import {observePage,patchPage} from './page.mjs'
 import {address,size,layout,youtubeId,youtubeHost} from './public/navigation.mjs'
 import {Display,profiles} from './display.mjs'
-import {Pace} from './pace.mjs'
+import {Pace,Ease} from './pace.mjs'
 
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,Number(v)||0))
 const quiet=()=>{}
@@ -47,6 +47,7 @@ export class BrowserSession {
     this.ws=ws
     this.videoWs=null
     this.pace=new Pace()
+    this.ease=new Ease()
     this.tabs=new Map()
     this.popupId=0x80000000
     this.queue=Promise.resolve()
@@ -95,8 +96,19 @@ export class BrowserSession {
     this.muted=!!init.muted
     if(typeof init.video==='string')this.videoCodec=init.video==='h264'?'h264':''
     this.setAllowed(init.allow)
-    this.viewport=size(init.w,init.h,this.profile.max,this.hd,this.target)
+    this.fit()
   }
+  fit(){this.viewport=size(this.clientSize.w,this.clientSize.h,this.profile.max,this.hd,Math.min(this.target,this.ease.level||Infinity))}
+  // See `Ease`.
+  film(data,tab){
+    if(!this.hd||tab.touching||tab.display?.png)return
+    const {width,height}=layout(this.clientSize.w,this.clientSize.h)
+    clearTimeout(this.filmed)
+    this.filmed=setTimeout(()=>{if(this.ease.over())this.refit()},6000)
+    this.filmed.unref()
+    if(this.ease.film({frames:clamp(data.frames,0,1000),dropped:clamp(data.dropped,0,1000)},performance.now(),this.target,Math.min(width,height)))this.refit()
+  }
+  refit(){Promise.resolve(this.receive({type:'resize',...this.clientSize})).catch(quiet)}
   setAllowed(hosts){this.allowed=new Set(Array.isArray(hosts)?hosts.filter(h=>typeof h==='string').slice(0,2000):[])}
   blocks(url){return this.block&&!this.allowed.has(hostOf(url))}
   async start(init){
@@ -360,7 +372,7 @@ export class BrowserSession {
         this.clientSize={w:m.w,h:m.h}
         if(typeof m.hd==='boolean'&&m.hd!==this.hd){this.hd=m.hd;this.target=this.profile.max>1920?1440:1080}
       }
-      this.viewport=size(this.clientSize.w,this.clientSize.h,this.profile.max,this.hd,this.target)
+      this.fit()
       const tab=this.active
       if(!tab)return
       await tab.resize()
@@ -722,6 +734,18 @@ class BrowserTab {
       this.send({type:'editing',on:this.editing,tapped:!!data.tapped,mode:/^[a-z]{3,8}$/.test(data.mode)?data.mode:''})
     }else if(data.type==='scale'){
       if(main)this.scale=clamp(data.value,.1,10)||1
+    }else if(data.type==='stops'){
+      const t=this.touching||this.leaving
+      if(t&&!t.asked){
+        t.asked=true
+        this.snaps=data.size>40
+        if(data.size>40)t.stops={axis:data.axis==='x'?'x':'y',size:clamp(data.size,40,1e5),into:clamp(data.into,-1e5,1e5)}
+        t.onstops?.()
+      }
+    }else if(data.type==='snaps'){
+      this.snaps=true
+    }else if(data.type==='film'){
+      this.owner.film(data,this)
     }else if(data.type==='pinch'){
       this.startPinch().catch(quiet)
     }else if(data.type==='fields'){
@@ -1147,9 +1171,10 @@ class BrowserTab {
       return {id:clamp(id,0,31)|0,x:clamp(clamp(x,0,1)*width,0,width-1),y:clamp(clamp(y,0,1)*height,0,height-1),radiusX:radius,radiusY:radius,force:1}
     })
     if(m.phase==='start'&&points.length){
+      this.carrying?.();this.carrying?.()
       if(points.length===1){
         if(this.touching&&!this.touching.zoom)send('touchCancel')
-        this.touching={last:0,from:points[0]}
+        this.touching={last:0,from:points[0],start:points[0],trail:[]}
         this.selecting=false
       }else if(this.touching)this.touching.from=null
     }
@@ -1184,12 +1209,15 @@ class BrowserTab {
     const stamp=time=>t.last=Math.max(t.last,(this.apart+time)/1000)
     if(m.phase==='start'&&points.length){
       t.began=time
+      if(points.length===1&&!t.trail.length)t.trail.push({point:points[0],time})
       this.display.scroll()
       return send(points.length===1?'touchStart':'touchMove',points,stamp(time))
     }
     if(m.phase==='move'&&points.length){
       this.display.scroll()
       const {from}=t,[to]=points
+      t.trail.push({point:to,time})
+      if(t.trail.length>4)t.trail.shift()
       t.from=null
       if(from&&points.length===1){
         // Chromium drops the movement that starts a scroll. Keep that part tiny, or a
@@ -1201,7 +1229,48 @@ class BrowserTab {
     }
     if(m.phase==='end'&&points.length)return send('touchMove',points,stamp(time))
     this.touching=null
-    send(m.phase==='end'?'touchEnd':'touchCancel',[],stamp(time))
+    const leave=()=>{
+      clearTimeout(t.waiting)
+      this.leaving=this.carrying=null
+      if(m.phase!=='end'||!this.carry(t,k,time,stamp))send(m.phase==='end'?'touchEnd':'touchCancel',[],stamp(time))
+    }
+    // The quickest of flicks is over before the page could say how it wants to stop.
+    if(m.phase==='end'&&!t.asked&&t.trail.length>1){
+      this.leaving=t
+      this.carrying=t.onstops=leave
+      t.waiting=setTimeout(leave,this.snaps?500:80)
+    }else leave()
+  }
+  // On a page that asks to stop at every item, such as one of short videos, a flick should move
+  // on by one. Chromium takes the nearest item as reached, so a finger that has pulled the next
+  // one halfway in would skip it. So the finger goes on just past the middle by itself and then
+  // stops, which leaves one place to settle. Returns false if this isn't such a flick.
+  carry({stops,start,trail,pair},k,time,stamp){
+    if(!stops||pair||trail.length<2)return false
+    const {axis,size,into}=stops,css=k*this.scale,end=trail.at(-1),from=trail[0]
+    const speed=(from.point[axis]-end.point[axis])/css/Math.max(1,end.time-from.time),way=Math.sign(speed)
+    if(Math.abs(speed)<.25||time-end.time>60)return false
+    // The part of the way that only served to start the scroll is lost. See `near` above.
+    const pulled=(start[axis]-end.point[axis])/css,moved=Math.sign(pulled)*Math.max(0,Math.abs(pulled)-Math.max(16,7*k)/css)
+    const at=(into+moved)/size,first=Math.round(into/size),next=clamp(way>0?Math.floor(at)+1:Math.ceil(at)-1,first-1,first+1)
+    const far=Math.max(0,(next-way*.4-at)*way)*size,pace=clamp(Math.abs(speed),1.5,6),began=performance.now()
+    let timer,gone=0
+    const go=(to,when)=>{gone=to;this.dispatchTouch('touchMove',[{...end.point,[axis]:end.point[axis]-way*to*css}],stamp(when))}
+    const finish=()=>{
+      clearInterval(timer);this.carrying=null
+      if(gone<far)go(far,time+performance.now()-began)
+      this.display.scroll()
+      // A pause before letting go is what tells Chromium that nothing is left of the flick.
+      this.dispatchTouch('touchEnd',[],stamp(time+performance.now()-began+120))
+    }
+    if(!far){finish();return true}
+    this.carrying=finish
+    timer=setInterval(()=>{
+      const passed=performance.now()-began
+      if(passed*pace>=far)finish()
+      else go(passed*pace,time+passed)
+    },8)
+    return true
   }
   // A finger held still. On text it selects a word, and moving on selects more. Elsewhere
   // it is a right-click, unless the page is using that finger itself, as games do.

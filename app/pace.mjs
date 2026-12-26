@@ -108,3 +108,40 @@ export class Pace {
     return news
   }
 }
+
+// Painting a page takes most of the work, and more so the larger it is. While a video plays, a
+// computer that can't keep up skips frames of it. Then a smaller page is worth more than a
+// sharp one. Once the video is over, the page is sharp again.
+export class Ease {
+  constructor(){this.level=0;this.learned=0;this.until=0;this.useless=0;this.seen=-Infinity;this.begin()}
+  begin(){this.bad=0;this.from=null;this.after=[]}
+  // One second of a playing video. `full` is the usual size and `least` the smallest one that
+  // still has a pixel for each of the page's. Returns true if the page should change its size.
+  film({frames,dropped},now,full,least){
+    if(now-this.seen>5000)this.begin()
+    this.seen=now
+    if(!(frames>=8))return false
+    const levels=[0,720,540].filter(l=>!l||l<full&&l>=least),at=Math.max(0,levels.indexOf(this.level)),share=dropped/frames
+    // What the last video needed, this one will too.
+    if(!this.level&&now<this.until&&levels.includes(this.learned))return this.set(this.learned)
+    if(this.from){
+      // The first second still contains the change itself.
+      if(this.after.push(share)<3)return false
+      const [,a,b]=this.after,{share:before,level}=this.from
+      this.from=null;this.after=[]
+      if((a+b)/2>before*.85){
+        // Something else is slow, so give the sharp page back and leave it at that for a while.
+        this.useless=now+300_000;this.until=0
+        return this.set(level)
+      }
+    }
+    this.bad=share>.3?this.bad+1:0
+    if(this.bad<2||now<this.useless||at===levels.length-1)return false
+    this.from={share,level:this.level};this.bad=0
+    this.learned=levels[Math.min(levels.length-1,at+(share>.6?2:1))];this.until=now+300_000
+    return this.set(this.learned)
+  }
+  set(level){const news=level!==this.level;this.level=level;return news}
+  // No video for a while.
+  over(){this.begin();return this.set(0)}
+}

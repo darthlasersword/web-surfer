@@ -1,7 +1,7 @@
 // The parts of following a finger that need no browser.
 import test from 'node:test'
 import {strict as assert} from 'node:assert'
-import {Pace} from '../pace.mjs'
+import {Pace,Ease} from '../pace.mjs'
 import {difference} from '../public/controls.mjs'
 
 // A connection with a given delay and speed. Returns how late each picture was confirmed.
@@ -56,6 +56,32 @@ test('A computer that cannot keep up gets fewer pixels, not a starved picture',(
     pace.sent(++serial,bytes,now);coming.push({serial,at:Math.ceil(free+20)})
   }
   assert(pace.level<1080,'level '+pace.level);assert(pace.rate>=3_000_000,'kept '+pace.rate)
+})
+
+// Plays a video for some seconds. `skipped` gives the share of frames lost at a size.
+function watch(ease,skipped,{start=0,seconds=12,full=1080,least=390}={}){
+  const sizes=[]
+  for(let s=0;s<seconds;s++){ease.film({frames:60,dropped:60*skipped(ease.level||full)},start+s*1000,full,least);sizes.push(ease.level||full)}
+  return sizes
+}
+
+test('A video that skips frames is painted smaller, and the page is sharp again after it',()=>{
+  const ease=new Ease(),slow=size=>({1080:.76,720:.53,540:.23})[size]
+  const sizes=watch(ease,slow)
+  assert.equal(sizes[0],1080,'one bad second is no reason');assert.equal(sizes[2],540);assert.equal(sizes.at(-1),540)
+  assert.equal(ease.over(),true);assert.equal(ease.level,0)
+  assert.equal(watch(ease,slow,{start:60_000})[0],540,'the next video starts at the size that worked')
+})
+
+test('Painting smaller is given up if it does not help',()=>{
+  const ease=new Ease(),sizes=watch(ease,()=>.5,{seconds:60})
+  assert(sizes.includes(720));assert.equal(sizes.at(-1),1080);assert(sizes.filter(s=>s<1080).length<5)
+})
+
+test('A video that plays well, or a page that would blur, keeps its size',()=>{
+  assert(watch(new Ease(),()=>.1).every(s=>s===1080))
+  assert(watch(new Ease(),()=>.9,{least:722}).every(s=>s===1080))
+  assert(watch(new Ease(),()=>.9,{least:700}).every(s=>s>=720))
 })
 
 test('A lost answer does not hold the picture back forever',()=>{

@@ -91,6 +91,105 @@ export function observePage(name,touch){
     pinch()
   },{capture:true,passive:true})
   addEventListener('touchend',e=>{if(!e.isTrusted)return;fingers=[...e.touches];if(fingers.length<2)begun=null},{capture:true,passive:true})
+  // Pages of short videos and the like ask to stop at every item. Finds the list that does.
+  const up=n=>n.parentElement??n.getRootNode().host
+  function listOf(n){
+    for(;n instanceof Element;n=up(n))if(/mandatory/.test(getComputedStyle(n).scrollSnapType)&&itemsOf(n).length)return n
+  }
+  // The items are looked up from the list, as a player may float above them instead of being in one.
+  const known=new WeakMap()
+  function itemsOf(list){
+    const now=performance.now(),had=known.get(list)
+    if(had&&now-had.at<1000&&had.items.every(i=>i.isConnected))return had.items
+    const items=[],queue=[...list.children]
+    for(let i=0;i<queue.length&&i<600;i++){
+      const style=getComputedStyle(queue[i])
+      if(style.scrollSnapAlign!=='none'){if(style.scrollSnapStop==='always')items.push(queue[i])}
+      else queue.push(...queue[i].children,...queue[i].shadowRoot?.children||[])
+    }
+    known.set(list,{at:now,items})
+    return items
+  }
+  // How far apart its items are, and how far it is past the nearest one.
+  function stops(list){
+    const axis=/^(y|block|both)/.test(getComputedStyle(list).scrollSnapType)?'y':'x',side=axis==='y'?'top':'left'
+    const from=list.getBoundingClientRect()[side],at=itemsOf(list).map(i=>i.getBoundingClientRect()).filter(r=>r.width&&r.height).map(r=>r[side]-from).sort((a,b)=>Math.abs(a)-Math.abs(b))
+    if(!at.length)return
+    let size=Infinity
+    for(const x of at)if(Math.abs(x-at[0])>40)size=Math.min(size,Math.abs(x-at[0]))
+    return size<Infinity?{axis,size,into:-at[0]}:undefined
+  }
+  // For a finger the host sees to it. See `carry` there.
+  addEventListener('touchstart',e=>{
+    if(!e.isTrusted||e.touches.length>1)return
+    const list=listOf(e.composedPath()[0]),{axis='',size=0,into=0}=list&&stops(list)||{}
+    post({type:'stops',axis,size,into})
+  },{capture:true,passive:true})
+  // A notch of the wheel is too little for Chromium to leave an item, so it would slip back.
+  // Here one notch, or one stroke on a trackpad, moves on by one.
+  let wheel={}
+  function onWheel(e){
+    if(!e.isTrusted||!e.cancelable||e.defaultPrevented||e.ctrlKey||e.shiftKey)return
+    const path=e.composedPath()[0],list=e.currentTarget
+    if(!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY)||listOf(path)!==list)return
+    const found=stops(list),way=Math.sign(e.deltaY)
+    if(found?.axis!=='y')return
+    // Something inside the item, such as its comments, may have scrolling of its own.
+    for(let n=path;n!==list&&n instanceof Element;n=up(n))
+      if(n.scrollHeight>n.clientHeight+1&&/auto|scroll/.test(getComputedStyle(n).overflowY)&&(way>0?n.scrollTop+n.clientHeight<n.scrollHeight-1:n.scrollTop>0))return
+    e.preventDefault()
+    // The event's own time, as a busy page may only get round to it later.
+    const now=e.timeStamp,size=Math.abs(e.deltaY),w=list===wheel.list?wheel:wheel={list,at:-1e9,stepped:-1e9}
+    // A stroke only fades once it is made. Growing again means that there is another.
+    if(now-w.at>200||way!==w.way||w.done&&now-w.stepped>250&&size>Math.max(12,w.low*2.5)){w.sum=0;w.done=false}
+    w.at=now;w.way=way;w.sum+=size
+    if(w.done){w.low=Math.min(w.low,size);return}
+    if(w.sum<20)return
+    const from=now-w.stepped<600?w.goal:list.scrollTop-found.into
+    w.done=true;w.stepped=now;w.low=size;w.goal=Math.max(0,Math.min(list.scrollHeight-list.clientHeight,from+way*found.size))
+    list.scrollTo({top:w.goal,behavior:'smooth'})
+  }
+  // Listening for the wheel slows it down, so only such lists are listened to.
+  const wheeled=new WeakSet()
+  let over
+  function watchWheel(e){
+    const target=e.composedPath()[0]
+    if(!e.isTrusted||target===over)return
+    over=target
+    const list=listOf(target)
+    if(list&&!wheeled.has(list)){wheeled.add(list);list.addEventListener('wheel',onWheel,{passive:false})}
+  }
+  addEventListener('pointerover',e=>{if(e.pointerType==='mouse')watchWheel(e)},{capture:true,passive:true})
+  // The list may have been made under a pointer that hasn't moved since.
+  let turned=-1e9
+  addEventListener('wheel',e=>{
+    if(e.timeStamp-turned>300){over=null;watchWheel(e)}
+    turned=e.timeStamp
+  },{capture:true,passive:true})
+  // How well a playing video keeps up, once a second. See `Ease`.
+  let filming=0,film,had
+  function filmed(){
+    let best,area=0
+    for(const v of document.querySelectorAll('video')){
+      if(v.paused||v.ended||v.readyState<3)continue
+      const r=v.getBoundingClientRect(),w=Math.min(innerWidth,r.right)-Math.max(0,r.left),h=Math.min(innerHeight,r.bottom)-Math.max(0,r.top)
+      if(w>innerWidth/4&&h>80&&w*h>area){best=v;area=w*h}
+    }
+    if(!best){
+      if(![...document.querySelectorAll('video')].some(v=>!v.paused)){clearInterval(filming);filming=0;film=null}
+      return
+    }
+    const q=best.getVideoPlaybackQuality(),last=had
+    had={frames:q.totalVideoFrames,dropped:q.droppedVideoFrames}
+    if(best===film&&had.frames>=last.frames)post({type:'film',frames:had.frames-last.frames,dropped:had.dropped-last.dropped})
+    film=best
+  }
+  addEventListener('playing',e=>{
+    if(!e.isTrusted||!(e.target instanceof HTMLVideoElement))return
+    if(!filming)filming=setInterval(filmed,1000)
+    // Says so before the first flick, as the page may be too busy to answer during it.
+    if(listOf(e.target))post({type:'snaps'})
+  },true)
   // Whether the page keeps a finger to itself.
   let kept=false
   addEventListener('touchstart',e=>{kept=false;setTimeout(()=>{kept=e.defaultPrevented})},{capture:true,passive:true})
