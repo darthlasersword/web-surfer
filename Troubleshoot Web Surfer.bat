@@ -26,6 +26,8 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 "runtime\node.exe" test\touch.mjs
 if errorlevel 1 goto failed
+"runtime\node.exe" test\items.mjs
+if errorlevel 1 goto failed
 "runtime\node.exe" test\security.mjs
 if errorlevel 1 goto failed
 echo.

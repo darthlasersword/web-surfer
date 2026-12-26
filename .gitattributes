@@ -1,0 +1,2 @@
+# Windows can miss a label in a batch file that has Unix line endings.
+*.bat text eol=crlf
