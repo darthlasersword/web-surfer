@@ -29,7 +29,7 @@ export class Pace {
   // The quickest recent round trip: what the connection takes with nothing queued.
   get base(){let min=Infinity;for(const t of this.trips)min=Math.min(min,t.min);return min===Infinity?0:min}
   // A viewer who only watches has pictures and sound stored up, so there is no hurry then.
-  get slack(){return Math.min(this.watching?320:80,Math.max(this.watching?70:34,this.wobble*2.5))}
+  get slack(){return Math.min(this.watching?150:80,Math.max(this.watching?45:34,this.wobble*2.5))}
   sent(serial,size,now){this.flying.set(serial,{at:now,size})}
   ack(serial,now){
     const frame=this.flying.get(serial)
