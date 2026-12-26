@@ -1,0 +1,94 @@
+name: Release Web Surfer Ultra
+
+on:
+  push:
+    branches:
+      - feat/web-surfer-ultra
+    paths:
+      - '.github/workflows/release-ultra.yml'
+      - 'app/**'
+      - 'Start Web Surfer Ultra.bat'
+      - 'Troubleshoot Web Surfer Ultra.bat'
+      - 'READ ME FIRST.txt'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach WebSurferUltra.zip to'
+        required: true
+        default: '2.0-ultra-beta.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || '2.0-ultra-beta.1' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download and stage Thorium M159 AVX2
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/thorium-dl /tmp/thorium-extract app/thorium
+          URL=$(node -p "JSON.parse(require('fs').readFileSync('app/bundle.json','utf8')).source")
+          SHA=$(node -p "JSON.parse(require('fs').readFileSync('app/bundle.json','utf8')).archiveSha256")
+          curl -fsSL -o /tmp/thorium-dl/thorium.zip "$URL"
+          echo "$SHA  /tmp/thorium-dl/thorium.zip" | sha256sum -c -
+          unzip -q -o /tmp/thorium-dl/thorium.zip -d /tmp/thorium-extract
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+            const manifest = JSON.parse(fs.readFileSync("app/bundle.json", "utf8"));
+            for (const key of Object.keys(manifest.files)) {
+              if (!key.startsWith("thorium/")) continue;
+              const rel = key.slice("thorium/".length);
+              const src = path.join("/tmp/thorium-extract/BIN", rel);
+              const dst = path.join("app", key);
+              fs.mkdirSync(path.dirname(dst), {recursive: true});
+              fs.copyFileSync(src, dst);
+            }
+          '
+
+      - name: Download and stage Node.js 24.24.0 (Windows x64)
+        run: |
+          set -euo pipefail
+          mkdir -p app/runtime
+          curl -fsSL -o app/runtime/node.exe https://nodejs.org/dist/v24.24.0/win-x64/node.exe
+          NODE_SHA=$(node -p "JSON.parse(require('fs').readFileSync('app/bundle.json','utf8')).files['runtime/node.exe'][1]")
+          echo "$NODE_SHA  app/runtime/node.exe" | sha256sum -c -
+
+      - name: Verify bundle integrity and run unit tests
+        working-directory: app
+        run: node --test test/portable.test.mjs test/host.test.mjs test/transfer.test.mjs test/sync.test.mjs
+
+      - name: Package WebSurferUltra.zip
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/ws-release /tmp/WebSurferUltra.zip
+          mkdir -p "/tmp/ws-release/Web Surfer Ultra"
+          cp -a LICENSE.txt "READ ME FIRST.txt" "Start Web Surfer Ultra.bat" "Troubleshoot Web Surfer Ultra.bat" app "/tmp/ws-release/Web Surfer Ultra/"
+          (cd /tmp/ws-release && zip -r -q /tmp/WebSurferUltra.zip "Web Surfer Ultra")
+          ls -lh /tmp/WebSurferUltra.zip
+          sha256sum /tmp/WebSurferUltra.zip
+
+      - name: Upload WebSurferUltra.zip to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --target "$GITHUB_REF_NAME" \
+              --prerelease \
+              --title "Web Surfer Ultra 2.0 (Beta)" \
+              --notes "Pre-release built from \`feat/web-surfer-ultra\`. \`1.6\` remains Latest until you confirm stability."
+          fi
+          gh release upload "$RELEASE_TAG" /tmp/WebSurferUltra.zip --clobber
