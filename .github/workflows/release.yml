@@ -59,7 +59,7 @@ jobs:
 
       - name: Verify bundle integrity and run unit tests
         working-directory: app
-        run: node --test test/portable.test.mjs test/host.test.mjs test/transfer.test.mjs test/sync.test.mjs test/touch.test.mjs
+        run: node --test test/portable.test.mjs test/host.test.mjs test/transfer.test.mjs test/sync.test.mjs test/touch.test.mjs test/threats.test.mjs
 
       - name: Package WebSurfer.zip
         run: |

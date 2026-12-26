@@ -14,7 +14,7 @@ The first time a new device connects, the Web Surfer window on your PC asks whet
 
 ## Everyday use
 
-Web Surfer works like a normal browser with tabs, bookmarks and a built-in ad blocker. You can switch between dark and light mode from the menu, and video and audio play through the stream. On a phone, tapping, swiping, pinching and holding work the way they do in the phone's own browser. If a YouTube video stalls, paste its link into the address bar and choose Play on this device to watch it directly on your phone instead.
+Web Surfer works like a normal browser with tabs and bookmarks. It blocks ads, and it stops sites known for malware, phishing or scams before they load. History is only saved if you turn it on. You can switch between dark and light mode from the menu, and video and audio play through the stream. On a phone, tapping, swiping, pinching and holding work the way they do in the phone's own browser. If a YouTube video stalls, paste its link into the address bar and choose Play on this device to watch it directly on your phone instead.
 
 ## If something goes wrong
 

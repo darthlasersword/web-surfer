@@ -41,7 +41,9 @@ Task Manager. Use the launcher at the top of this folder, not thorium.exe itself
 
 Moving from an earlier version or Web Surfer Ultra
 
-Everything Web Surfer Ultra had is part of Web Surfer now. The address is the
+There is one Web Surfer now, with fewer settings. Bookmarks and the settings
+that remain are kept. History saved while “Remember history” was off is erased
+the first time you open it. The address is the
 same, so bookmarks, shortcuts, allowed devices and the Tailscale setting carry
 over. Only one version can run at a time, so close the old one first. You can
 then delete its folder.
@@ -92,8 +94,7 @@ on a tab closes it. Alt+1 through Alt+8 select a tab. Alt+9 selects the last.
 Use the buttons if your device reserves a shortcut. Ctrl+T and Ctrl+W may
 control your outer browser. On a phone, swipe left or right across the bottom
 bar to change tabs. Tap the number to view, add or close tabs. Swipe down
-on the bar, or choose Menu > “Shrink bar to a circle,” to turn it into a small
-circle. Tap the circle to open the bar. Drag it anywhere on the screen, and it
+on the bar to turn it into a small circle. Tap the circle to open the bar. Drag it anywhere on the screen, and it
 stays there next time. Pages then use the whole screen. Next to the circle is a
 keyboard button for text fields.
 
@@ -119,7 +120,6 @@ Shortcuts
   Ctrl+R  Reload               F3      Next match (Shift for previous)
   Ctrl+J  Downloads            Ctrl+H  History (not on a Mac)
   Ctrl and + - 0  Zoom         Alt+Left, Alt+Right  Back and forward
-  Alt+R   Replay last 5s
 
 Use Command instead of Ctrl on a Mac. Ctrl with the wheel also zooms. This zoom
 is remembered for each site. On a touch screen, spread two fingers to magnify
@@ -168,28 +168,21 @@ the keyboard button or Menu, then “Show keyboard.”
 Web Surfer streams pages as H.264 video at up to 60 pictures a second, on a
 connection of its own. Once a page stops moving, one sharp picture follows, and
 then nothing is sent until something changes. Browsers without video decoding
-get JPEG pictures instead. Balanced is the default quality. Choose “High” or
-“Best” for more detail on a fast network, or “Data saver” for a slow one.
-“Smooth video buffer” is on by default. It evens out video while you watch, and
-steps aside whenever you touch, scroll or type. Alt+R or Menu > “Replay last 5s”
-plays the last 5 seconds again. If pages look green, doubled, striped or
-frozen, select “Compatibility” for lossless PNG screenshots. Hardware
-acceleration is on by default. Changing it in Settings restarts the session and
-closes open tabs.
+get JPEG pictures instead.
+
+“Picture” in Settings starts at “Smooth (720p),” which is the lightest on the PC
+and the network. Choose “Sharp (1080p)” for finer text on a fast network and PC,
+or “Data saver (480p)” for a slow one. If the connection can't keep up, moving
+pictures get lighter, then smaller, until it can. If pages look green, doubled,
+striped or frozen, select “Compatibility,” or turn off the graphics card under
+“More.” That restarts the session and closes open tabs.
 The host pauses image and sound delivery while the viewer is hidden.
 Pages can keep running on the host during that time.
 
-Adaptive 1080p is on by default. The stream fits the available screen,
-including after phone rotation. The short side targets 1080 pixels.
-Very narrow views are limited to 3840 pixels on the long side and 5x
-magnification. If the connection can't keep up, moving pictures get lighter,
-then drop to 720, 480 or 360 pixels until it can. A page that stops moving is always sharp, and
-the page keeps its layout. Silent video is shown a fraction of a second late,
-to even out the network. Touching or typing turns that delay off.
-Turn off Adaptive 1080p to size the stream to the window instead.
-
-Supported media uses 48 kHz stereo audio. The viewer times video frames
-against the audio clock. Device output latency and network delays can vary.
+Pictures and sound carry the time they were made, and the viewer shows each
+picture when its sound is heard. While something plays, both arrive a fraction
+of a second late, so that a hiccup on the network isn't noticed. Scrolling and
+dragging turn that off for pictures until you stop. Silent video works the same.
 
 “Stay signed in to sites” is optional. It saves cookies, local storage and IndexedDB
 on normal session close, up to 8 MiB per viewer. The host keeps an encrypted
@@ -198,17 +191,35 @@ key for this Web Surfer address. Use one outer window per saved profile.
 Clear & restart deletes this viewer’s snapshot and temporary tabs, then
 reloads the app. Bookmarks stay. Use it before clearing your browser storage.
 
-Ad and tracker blocking is built in and on by default. It uses Chromium's
-own network filter with the host list in app/blocker.mjs, so there is no
-extension to load and no restart when it is toggled. To turn it off for one
-site only, use the lock in the address bar. Reload open pages
-after switching it. On-device playback is not filtered.
+“Block ads and dangerous sites” is on by default.
+
+  Ads and trackers are stopped by Chromium's own filter, with the list in
+  app/blocker.mjs. Reload open pages after switching it. To allow ads on one
+  site, use the lock in the address bar. Dangerous sites stay blocked there.
+
+  Sites known to spread malware, steal passwords or run scams are stopped before
+  they load, whether you type the address, follow a link or a site opens them in
+  a new window. “Open anyway” lets one through until the session ends. The lists
+  come from HaGeZi's Threat Intelligence Feeds, URLhaus, OpenPhish and PhishTank.
+  Web Surfer fetches them when it starts and again every 8 hours, and keeps them
+  in %LOCALAPPDATA%\Web Surfer\Threats. Addresses are compared on your PC, so
+  nobody is told what you visit. A brand-new bad site may not be listed yet.
+
+  Websites can't load pages or send requests to this PC, your router or other
+  devices at home. You can still open those yourself.
+
+  Programs and scripts you download wait until you choose “Save.”
+
+On-device playback is not filtered.
 
 Use “Dark mode” in Settings to switch between dark and light. Until you
 choose, Web Surfer follows your device's setting. Sites with both themes
-follow it too. “Darken every site” also recolors sites that are only light.
+follow it too.
 
-Settings also has the search engine, history, and a backup of your bookmarks
+“Save history” is off by default. While it's off, no page you visit is written
+down anywhere, and turning it off erases what was kept.
+
+“More” in Settings has the home screen shortcuts and a backup of your bookmarks
 and settings that you can restore on another device.
 
 YouTube
@@ -237,7 +248,7 @@ keystrokes or save browsing history to an application database. Browsing is
 not anonymous. Treat the host PC as trusted. Close the viewer tab or choose
 “End session” to close temporary tabs. Closing the viewer without “End
 session” leaves its tabs open on the host for up to 5 minutes, so use “End
-session” on a shared device. History is kept in the viewing browser, not on
+session” on a shared device. History, if you turn it on, is kept in the viewing browser, not on
 the host. Bookmarks and
 shortcuts remain in that device’s browser storage.
 
@@ -256,7 +267,7 @@ Troubleshooting
 
 Run “Troubleshoot Web Surfer.bat” for local checks of the bundled browser files,
 the startup settings, tabs, controls, touch, image colors, resizing, video playback,
-audio, the clipboard, file and folder uploads, downloads and reconnecting. These use local test pages, a generated tone and a recorded WebM
+audio, dangerous sites, the clipboard, file and folder uploads, downloads and reconnecting. These use local test pages, a generated tone and a recorded WebM
 clip. The optional online test uses a fresh session. It types into Google,
 loads YouTube and checks whether the time counter on a public video advances.
 Consent prompts, sign-in requirements or network restrictions can stop a
