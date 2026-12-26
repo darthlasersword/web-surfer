@@ -98,7 +98,7 @@ export function createGate({file=defaultFile,ask=async()=>false}={}){
 // The host window: answers approval questions and offers a small menu to revoke access.
 export function startConsole(gate,{input=process.stdin,output=process.stdout}={}){
   if(!input.isTTY){
-    gate.ask=device=>{console.log('\n  '+describe(device)+'\n  wants access, but this window can’t take answers. Run Start Web Surfer Ultra.bat to approve devices.\n');return false}
+    gate.ask=device=>{console.log('\n  '+describe(device)+'\n  wants access, but this window can’t take answers. Run Start Web Surfer.bat to approve devices.\n');return false}
     return {start(){},close(){}}
   }
   const rl=readline.createInterface({input,output})

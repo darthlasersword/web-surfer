@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Web Surfer Ultra
+title Web Surfer
 pushd "%~dp0app" || goto missing
 if not exist "runtime\node.exe" goto missing
 set "PWDEBUG="
@@ -10,7 +10,7 @@ set "NODE_PATH="
 set "PLAYWRIGHT_BROWSERS_PATH=0"
 set "PORT=8787"
 tailscale serve status 2>nul | findstr /C:"127.0.0.1:%PORT%" >nul && (echo Tailscale access is already on. & goto serve)
-echo Serve Web Surfer Ultra privately on your Tailscale network?
+echo Serve Web Surfer privately on your Tailscale network?
 echo   Y = Yes, turn it on    N = No    A = It's already enabled
 choice /C YNA /N /M "Choose Y, N or A: "
 if errorlevel 2 goto serve
@@ -23,6 +23,6 @@ if errorlevel 1 pause
 popd
 exit /b
 :missing
-echo Extract the entire Web Surfer Ultra folder before running this launcher.
+echo Extract the entire Web Surfer folder before running this launcher.
 pause
 exit /b 1

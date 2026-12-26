@@ -58,7 +58,7 @@ test('Static files and live sockets share a port, remote devices approved before
   const site=await fetch(origin)
   assert.equal(site.status,200)
   const html=await site.text()
-  assert.match(html,/<title>Web Surfer Ultra<\/title>/)
+  assert.match(html,/<title>Web Surfer<\/title>/)
   assert.match(html,/id="tabs" role="tablist"/)
   assert.match(html,/id="newTab"/)
   const ids=[...html.matchAll(/ id="([^"]+)"/g)].map(m=>m[1])

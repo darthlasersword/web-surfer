@@ -59,10 +59,10 @@ export class Sound {
         if(name!==binding)return
         const kind=payload[0]
         if(payload==='E')return tap.onend()
-        if(payload==='S')return tap.onstill()
         if(payload==='F'){tap.hasVideo=false;return tap.onfallback()}
         const sep=payload.indexOf(':')
         if(sep<0)return
+        if(kind==='S')return tap.onstill(Number(payload.slice(1,sep))-VIDEO_CAPTURE_DELAY,payload.slice(sep+1))
         if(kind==='H'){
           tap.onvideo(Number(payload.slice(1,sep))-VIDEO_CAPTURE_DELAY,payload.slice(sep+1))
           return
@@ -77,15 +77,17 @@ export class Sound {
       const title=await limit(page.evaluate(mark=>{const old=document.title;document.title=mark;return old},mark),2000)
       try{await limit(run('tap.start()'),4000)}
       finally{page.evaluate(([mark,title])=>{if(document.title===mark)document.title=title},[mark,title]).catch(quiet)}
-      let on=false,lastVideoKey=''
+      let on=false,lastVideoKey='',holding=false
       tap.use=value=>{if(on!==value){on=value;run('tap.use('+value+')').catch(quiet)}}
       tap.setVideo=cfg=>{
         if(!tap.hasVideo)return
         const key=JSON.stringify(cfg)
         if(!cfg.key&&key===lastVideoKey)return
         lastVideoKey=key
+        if(!cfg.on)holding=false
         run('tap.setVideo('+key+')').catch(quiet)
       }
+      tap.hold=value=>{if(holding!==value){holding=value;run('tap.hold('+value+')').catch(quiet)}}
       tap.close=()=>helper.close().catch(quiet)
       return tap
     }catch(e){

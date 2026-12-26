@@ -415,14 +415,23 @@ test('Silent video is paced evenly through network jitter, and touch shows pictu
   try{
     const jitter=[0,24,6,18,2,30,11,0,27,9]
     let ready=false
-    for(let i=0;i<120;i++){now=1000+i*33+jitter[i%10];ready=player.observeVideo(50000+i*33,now)}
+    for(let i=0;i<120;i++){now=1000+i*33+jitter[i%10];ready=player.observeVideo(50000+i*33,now);player.clockStamp(now)}
     assert(ready)
     assert(player.lead>=30&&player.lead<60,'covers the jitter without much delay, got '+player.lead)
     const shown=player.clockStamp(now);now+=20
-    assert(Math.abs(player.clockStamp(now)-shown-20)<.01,'the clock runs evenly')
+    assert(Math.abs(player.clockStamp(now)-shown-20)<=3.01,'the clock never jumps')
     player.hurry()
     assert.equal(player.clockStamp(now),null)
     assert.equal(player.observeVideo(50000+120*33,now+=5),false)
+    // Letting go eases back to the even clock, without a pause or a jump.
+    let last=null
+    for(let i=121;i<180;i++){
+      now=50000-49000+i*33+jitter[i%10];player.observeVideo(50000+i*33,now)
+      const at=player.clockStamp(now)
+      if(at!==null&&last)assert(at>last.at&&at-last.at<=(now-last.now)*1.16,'moves on by '+(at-last.at)+' in '+(now-last.now))
+      last=at===null?null:{at,now}
+    }
+    assert(last,'pictures are paced again once nobody touches them')
   }finally{performance.now=real}
 })
 
@@ -430,7 +439,7 @@ test('Dedicated /video lane streams every frame through 96-frame BDP ring queue 
   const videoSent=[]
   const ws={readyState:1,bufferedAmount:0}
   const videoWs={readyState:1,bufferedAmount:0}
-  const owner={hd:true,target:1080,lastInput:-Infinity,profile:profiles.ultra,ws,videoWs}
+  const owner={hd:true,target:1080,lastInput:-Infinity,profile:profiles.best,ws,videoWs}
   const tab={cdp:{on(){},async send(){}},foreground:true,audioActive:true,owner,packet:(_k,v,_s)=>videoSent.push(v)}
   const d=new Display(tab)
   t.after(()=>d.stop())
@@ -462,7 +471,7 @@ test('Server /video WebSocket authenticates session token and routes compact 9-b
     async start(){ws.send(JSON.stringify({type:'ready',resume}))},
     attachVideo(vws){attachedVideo=vws},
     detachVideo(vws){if(attachedVideo===vws)attachedVideo=null},
-    receive(m){if(m.type==='ack')acked.push([m.tab,m.serial])},
+    receive(m){if(m.type==='ack')acked.push([m.tab,m.serial,m.kind])},
     async close(){}
   })})
   t.after(()=>app.stop())
@@ -488,7 +497,7 @@ test('Server /video WebSocket authenticates session token and routes compact 9-b
   ack[0]=65;ack.writeUInt32BE(3,1);ack.writeUInt32BE(99,5)
   vidWs.send(ack)
   await new Promise(r=>setTimeout(r,25))
-  assert.deepEqual(acked,[[3,99]])
+  assert.deepEqual(acked,[[3,99,'A']])
   vidWs.close();liveWs.close()
 })
 

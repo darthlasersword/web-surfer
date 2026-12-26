@@ -50,7 +50,9 @@ try{
   v.on('pageerror',e=>errors.push(e.message))
   await v.goto(origin)
   await v.fill('#query','x');await v.fill('#query','')
-  await waitFor(()=>session?.clipboard,'host browser start',20000)
+  // A tab still being set up would miss the made-up sites below.
+  await waitFor(()=>session?.clipboard&&session.active?.tap&&session.next,'host browser start',20000)
+  await session.next.tap.catch(()=>{})
   const photo=Buffer.from(await v.evaluate(async()=>{
     const c=new OffscreenCanvas(40,25),d=c.getContext('2d');d.fillStyle='#f00';d.fillRect(0,0,40,25)
     return [...new Uint8Array(await (await c.convertToBlob()).arrayBuffer())]

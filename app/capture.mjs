@@ -4,7 +4,6 @@
 // Runs in a private helper page. Remote content can't reach it.
 export function captureSound(binding, codec = 'pcm', videoCodec = '') {
   let inFlight = 0
-  let videoInFlight = 0
   const deliver = globalThis[binding]
   const useQoa = codec === 'qoa'
   const wantVideo = videoCodec === 'h264'
@@ -97,6 +96,7 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
   }
 
   function toBase64(bytes) {
+    if (bytes.toBase64) return bytes.toBase64()
     let out = ''
     for (let i = 0; i < bytes.length; i += 8192)
       out += String.fromCharCode(...bytes.subarray(i, i + 8192))
@@ -110,8 +110,7 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
     postRaw(kind + wallMs.toFixed(1) + ':' + toBase64(bytes))
   }
   function postVideo(msg) {
-    videoInFlight++
-    Promise.resolve(deliver(msg)).catch(() => {}).finally(() => videoInFlight--)
+    Promise.resolve(deliver(msg)).catch(() => {})
   }
 
   // Map Chromium's monotonic audio sample clock onto Chromium's wall clock (same clock as
@@ -164,9 +163,11 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
   let vtrack = null
   let videoOn = false, videoLoopId = 0, videoReader = null, videoEnc = null
   let videoAnchor = null, needKey = true, hostPaused = false
-  let vCfg = {maxW: 1920, maxH: 1080, fps: 60, bitrate: 10_000_000}
-  let chosenCodec = null, curW = 0, curH = 0, curBitrate = 0, framesSinceKey = 0
-  let scaleCanvas = null, scaleCtx = null, stillTimer = 0
+  let vCfg = {maxW: 1920, maxH: 1080, fps: 60, bitrate: 10_000_000, quality: 0.92}
+  let chosenCodec = null, curW = 0, curH = 0, curBitrate = 0, curFps = 0, sinceKey = 0
+  let scaleCanvas = null, scaleCtx = null, stillTimer = 0, pumpTimer = 0
+  // The newest picture that hasn't been encoded, and the newest one that has.
+  let held = null, shown = null, pumping = false, lastEncodeMs = -Infinity
   const stampMap = new Map()
   let packBuf = new Uint8Array(65536)
 
@@ -183,27 +184,34 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
   }
 
   async function pickVideoCodec(w, h, bitrate, fps) {
+    // Constrained Baseline has no reordered pictures, so no decoder ever holds one back.
     const candidates = [
-      {id: 0, codec: 'avc1.640034', avc: {format: 'annexb'}},
       {id: 1, codec: 'avc1.420034', avc: {format: 'annexb'}},
+      {id: 0, codec: 'avc1.640034', avc: {format: 'annexb'}},
       {id: 2, codec: 'vp09.00.41.08'}
     ]
     for (const c of candidates) {
       try {
-        const sup = await VideoEncoder.isConfigSupported({
-          codec: c.codec, width: w, height: h, bitrate, framerate: fps, latencyMode: 'realtime',
-          ...(c.avc ? {avc: c.avc} : {})
-        })
+        const sup = await VideoEncoder.isConfigSupported(encoderConfig(c, w, h, bitrate, fps))
         if (sup?.supported) return c
       } catch {}
     }
     return null
   }
+  function encoderConfig(c, width, height, bitrate, framerate) {
+    return {codec: c.codec, width, height, bitrate, framerate, latencyMode: 'realtime', bitrateMode: 'constant', ...(c.avc ? {avc: c.avc} : {})}
+  }
 
+  function dropFrames() {
+    held?.vf.close(); held = null
+    shown?.close(); shown = null
+  }
   function stopVideoEncoder() {
-    if (stillTimer) { clearTimeout(stillTimer); stillTimer = 0 }
+    clearTimeout(stillTimer); clearTimeout(pumpTimer)
+    stillTimer = pumpTimer = 0
     if (videoReader) { try { videoReader.cancel().catch(() => {}) } catch {} videoReader = null }
     if (videoEnc) { try { if (videoEnc.state !== 'closed') videoEnc.close() } catch {} videoEnc = null }
+    dropFrames()
     curW = curH = curBitrate = 0
     stampMap.clear()
   }
@@ -215,116 +223,132 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
     }
     let reader
     try {
-      reader = new MediaStreamTrackProcessor({track: vtrack}).readable.getReader()
+      reader = new MediaStreamTrackProcessor({track: vtrack, maxBufferSize: 1}).readable.getReader()
       videoReader = reader
     } catch {
       postVideo('F')
       return
     }
-    let lastEncodeMs = -Infinity
     while (videoOn && loopId === videoLoopId) {
       let step
       try { step = await reader.read() } catch { break }
       if (!step || step.done || !step.value) break
       const vf = step.value
-      try {
-        if (!videoOn || loopId !== videoLoopId) continue
-        const wallMs = videoWallAt(vf.timestamp)
-        const minGap = vCfg.fps < 60 ? (1000 / Math.max(10, vCfg.fps)) - 2.2 : 0
-        if (minGap > 0 && wallMs - lastEncodeMs < minGap) continue
-        // Drop raw input frame BEFORE VideoEncoder if network/CDP is saturated so P-frame chain never breaks!
-        if (hostPaused || videoInFlight >= 32 || (videoEnc && videoEnc.encodeQueueSize >= 8)) continue
-
-        const srcW = vf.displayWidth || vf.codedWidth || 1280
-        const srcH = vf.displayHeight || vf.codedHeight || 720
-        const ratio = Math.min(1, vCfg.maxW / Math.max(1, srcW), vCfg.maxH / Math.max(1, srcH))
-        const encW = Math.max(64, Math.round((srcW * ratio) / 2) * 2)
-        const encH = Math.max(64, Math.round((srcH * ratio) / 2) * 2)
-
-        if (!videoEnc || videoEnc.state !== 'configured' || encW !== curW || encH !== curH || Math.abs(vCfg.bitrate - curBitrate) > curBitrate * 0.3) {
-          if (!chosenCodec) chosenCodec = await pickVideoCodec(encW, encH, vCfg.bitrate, vCfg.fps)
-          if (!chosenCodec) { postVideo('F'); break }
-          if (videoEnc && videoEnc.state !== 'closed') { try { videoEnc.close() } catch {} }
-          const codecSpec = chosenCodec
-          let encFailed = false
-          videoEnc = new VideoEncoder({
-            output(chunk) {
-              const wMs = stampMap.get(chunk.timestamp) ?? (performance.timeOrigin + performance.now())
-              stampMap.delete(chunk.timestamp)
-              if (stampMap.size > 64) {
-                const first = stampMap.keys().next().value
-                stampMap.delete(first)
-              }
-              const need = 1 + chunk.byteLength
-              if (packBuf.byteLength < need) packBuf = new Uint8Array(Math.max(need, packBuf.byteLength * 2))
-              const view = packBuf.subarray(0, need)
-              view[0] = (chunk.type === 'key' ? 1 : 0) | (codecSpec.id << 2)
-              chunk.copyTo(view.subarray(1))
-              postVideo('H' + wMs.toFixed(1) + ':' + toBase64(view))
-            },
-            error() {
-              encFailed = true
-            }
-          })
-          try {
-            videoEnc.configure({
-              codec: codecSpec.codec,
-              width: encW,
-              height: encH,
-              bitrate: vCfg.bitrate,
-              framerate: vCfg.fps,
-              latencyMode: 'realtime',
-              ...(codecSpec.avc ? {avc: codecSpec.avc} : {})
-            })
-          } catch {
-            chosenCodec = null
-            postVideo('F')
-            break
-          }
-          if (encFailed || videoEnc.state !== 'configured') {
-            chosenCodec = null
-            postVideo('F')
-            break
-          }
-          curW = encW; curH = encH; curBitrate = vCfg.bitrate
-          needKey = true
-          framesSinceKey = 0
-        }
-
-        let toEncode = vf
-        let scaled = null
-        if (Math.abs(srcW - encW) > 1 || Math.abs(srcH - encH) > 1) {
-          if (!scaleCanvas || scaleCanvas.width !== encW || scaleCanvas.height !== encH) {
-            scaleCanvas = typeof OffscreenCanvas === 'function'
-              ? new OffscreenCanvas(encW, encH)
-              : Object.assign(document.createElement('canvas'), {width: encW, height: encH})
-            scaleCtx = scaleCanvas.getContext('2d', {alpha: false})
-          }
-          scaleCtx.drawImage(vf, 0, 0, encW, encH)
-          scaled = new VideoFrame(scaleCanvas, {timestamp: vf.timestamp})
-          toEncode = scaled
-        }
-
-        try {
-          const isKey = needKey || framesSinceKey >= 180
-          stampMap.set(toEncode.timestamp, wallMs)
-          videoEnc.encode(toEncode, {keyFrame: isKey})
-          needKey = false
-          framesSinceKey = isKey ? 1 : framesSinceKey + 1
-          lastEncodeMs = wallMs
-          if (stillTimer) clearTimeout(stillTimer)
-          stillTimer = setTimeout(() => {
-            stillTimer = 0
-            if (videoOn && loopId === videoLoopId) postVideo('S')
-          }, 230)
-        } finally {
-          if (scaled) scaled.close()
-        }
-      } finally {
-        vf.close()
-      }
+      if (!videoOn || loopId !== videoLoopId) { vf.close(); break }
+      // Only the newest picture is worth sending. One that has to wait stays here, so the
+      // last picture of a movement always gets through.
+      held?.vf.close()
+      held = {vf, wallMs: videoWallAt(vf.timestamp)}
+      pump(loopId)
     }
     if (loopId === videoLoopId) stopVideoEncoder()
+  }
+
+  async function pump(loopId = videoLoopId) {
+    if (pumping || !held || !videoOn || loopId !== videoLoopId) return
+    // More than one picture inside the encoder is a queue, and a queue is lag.
+    if (hostPaused || videoEnc && videoEnc.encodeQueueSize >= 2) return
+    const minGap = vCfg.fps < 60 ? 1000 / Math.max(10, vCfg.fps) - 2.2 : 0
+    const wait = minGap - (held.wallMs - lastEncodeMs)
+    if (minGap && wait > 0 && wait <= minGap) {
+      clearTimeout(pumpTimer)
+      pumpTimer = setTimeout(() => { lastEncodeMs = -Infinity; pump() }, wait)
+      return
+    }
+    pumping = true
+    try { await encodeHeld(loopId) } finally { pumping = false }
+  }
+
+  async function encodeHeld(loopId) {
+    const srcW = held.vf.displayWidth || held.vf.codedWidth || 1280
+    const srcH = held.vf.displayHeight || held.vf.codedHeight || 720
+    const ratio = Math.min(1, vCfg.maxW / Math.max(1, srcW), vCfg.maxH / Math.max(1, srcH))
+    const encW = Math.max(64, Math.round((srcW * ratio) / 2) * 2)
+    const encH = Math.max(64, Math.round((srcH * ratio) / 2) * 2)
+    if (!chosenCodec) {
+      chosenCodec = await pickVideoCodec(encW, encH, vCfg.bitrate, vCfg.fps)
+      if (!videoOn || loopId !== videoLoopId || !held) return
+      if (!chosenCodec) return failVideo()
+    }
+    if (!videoEnc || videoEnc.state !== 'configured' || encW !== curW || encH !== curH) {
+      if (videoEnc && videoEnc.state !== 'closed') { try { videoEnc.close() } catch {} }
+      const spec = chosenCodec
+      const enc = videoEnc = new VideoEncoder({
+        output(chunk) {
+          if (enc !== videoEnc) return
+          const wMs = stampMap.get(chunk.timestamp) ?? (performance.timeOrigin + performance.now())
+          stampMap.delete(chunk.timestamp)
+          if (stampMap.size > 64) stampMap.delete(stampMap.keys().next().value)
+          const need = 1 + chunk.byteLength
+          if (packBuf.byteLength < need) packBuf = new Uint8Array(Math.max(need, packBuf.byteLength * 2))
+          const view = packBuf.subarray(0, need)
+          view[0] = (chunk.type === 'key' ? 1 : 0) | (spec.id << 2)
+          chunk.copyTo(view.subarray(1))
+          postVideo('H' + wMs.toFixed(1) + ':' + toBase64(view))
+          pump()
+        },
+        error() {
+          if (enc === videoEnc) failVideo()
+        }
+      })
+      try { enc.configure(encoderConfig(spec, encW, encH, vCfg.bitrate, vCfg.fps)) } catch { return failVideo() }
+      curW = encW; curH = encH; curBitrate = vCfg.bitrate; curFps = vCfg.fps
+      needKey = true
+    } else if (vCfg.bitrate !== curBitrate || vCfg.fps !== curFps) {
+      // The same encoder carries on, so a new bitrate costs no full picture.
+      try { videoEnc.configure(encoderConfig(chosenCodec, encW, encH, vCfg.bitrate, vCfg.fps)) } catch { return failVideo() }
+      curBitrate = vCfg.bitrate; curFps = vCfg.fps
+    }
+    const {vf, wallMs} = held
+    held = null
+    let scaled = null
+    try {
+      if (Math.abs(srcW - encW) > 1 || Math.abs(srcH - encH) > 1) {
+        if (!scaleCanvas || scaleCanvas.width !== encW || scaleCanvas.height !== encH) {
+          scaleCanvas = new OffscreenCanvas(encW, encH)
+          scaleCtx = scaleCanvas.getContext('2d', {alpha: false})
+        }
+        scaleCtx.drawImage(vf, 0, 0, encW, encH)
+        scaled = new VideoFrame(scaleCanvas, {timestamp: vf.timestamp})
+      }
+      const frame = scaled || vf
+      // Full pictures are large. One every six seconds is enough for the replay.
+      const isKey = needKey || sinceKey >= vCfg.fps * 6
+      stampMap.set(frame.timestamp, wallMs)
+      videoEnc.encode(frame, {keyFrame: isKey})
+      needKey = false
+      sinceKey = isKey ? 1 : sinceKey + 1
+      lastEncodeMs = wallMs
+    } catch {
+      vf.close()
+      return failVideo()
+    } finally { scaled?.close() }
+    shown?.close()
+    shown = vf
+    clearTimeout(stillTimer)
+    stillTimer = setTimeout(() => still(loopId, wallMs), 500)
+  }
+  function failVideo() {
+    chosenCodec = null
+    videoOn = false
+    videoLoopId++
+    stopVideoEncoder()
+    if (vtrack) vtrack.enabled = false
+    postVideo('F')
+  }
+
+  // Once nothing moves, one sharp picture replaces the last frame. It is made from the
+  // captured frame: a screenshot would repaint the page, which counts as movement.
+  async function still(loopId, wallMs) {
+    stillTimer = 0
+    if (!videoOn || loopId !== videoLoopId || !shown || held) return
+    const frame = shown
+    try {
+      const canvas = new OffscreenCanvas(frame.displayWidth, frame.displayHeight)
+      canvas.getContext('2d', {alpha: false}).drawImage(frame, 0, 0)
+      const bytes = new Uint8Array(await (await canvas.convertToBlob({type: 'image/jpeg', quality: vCfg.quality})).arrayBuffer())
+      if (videoOn && loopId === videoLoopId && frame === shown && !held) postRaw('S' + wallMs.toFixed(1) + ':' + toBase64(bytes))
+    } catch {}
   }
 
   let ready
@@ -433,6 +457,11 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
       if (value) clockAnchor = null
       if (ready) await (await ready)[value ? 'resume' : 'suspend']()
     },
+    // Holds the encoder back, or lets it go on with the newest picture.
+    hold(value) {
+      hostPaused = value
+      if (!value) pump()
+    },
     setVideo(cfg) {
       if (!wantVideo || !vtrack) {
         if (cfg?.on) postVideo('F')
@@ -442,11 +471,19 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
       if (cfg.maxH > 0) vCfg.maxH = cfg.maxH
       if (cfg.fps > 0) vCfg.fps = cfg.fps
       if (cfg.bitrate > 0) vCfg.bitrate = cfg.bitrate
-      if (typeof cfg.paused === 'boolean') hostPaused = cfg.paused
+      if (cfg.quality > 0) vCfg.quality = cfg.quality
       if (cfg.key) needKey = true
       const nextOn = !!cfg.on
-      if (nextOn === videoOn) return true
+      if (nextOn === videoOn) {
+        // A page at rest paints nothing new, so ask again for what is already on screen.
+        if (cfg.key && !held && shown) {
+          held = {vf: new VideoFrame(shown, {timestamp: shown.timestamp + 1}), wallMs: performance.timeOrigin + performance.now()}
+        }
+        pump()
+        return true
+      }
       videoOn = nextOn
+      hostPaused = false
       videoLoopId++
       if (videoOn) {
         videoAnchor = null

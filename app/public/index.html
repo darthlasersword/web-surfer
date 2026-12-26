@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#1b1b1d">
-<title>Web Surfer Ultra</title>
+<title>Web Surfer</title>
 <link rel="icon" href="/wave.svg">
 <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
 <script src="/boot.js"></script>
@@ -73,7 +73,7 @@
 <main id="page" role="tabpanel">
   <section id="start">
     <div class="panel">
-      <h1><img src="/wave.svg" alt="">Web Surfer <b>Ultra</b></h1>
+      <h1><img src="/wave.svg" alt="">Web Surfer</h1>
       <form id="search" role="search">
         <svg aria-hidden="true"><use href="#glass"/></svg>
         <input id="query" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search or type a URL" aria-label="Search or type a URL" enterkeyhint="go">
@@ -185,8 +185,8 @@
   </div>
   <h3>Picture</h3>
   <div class="group">
-    <label><svg><use href="#sliders"/></svg><span>Quality<small>Ultra streams every frame at peak bitrate. Compatibility fixes odd colors</small></span><select id="quality" aria-label="Streaming quality"><option value="ultra">Ultra (60 fps)</option><option value="auto">Balanced</option><option value="fast">Data saver</option><option value="clear">High</option><option value="safe">Compatibility</option></select></label>
-    <button id="smooth" role="switch" aria-checked="true"><svg><use href="#clock"/></svg><span>Smooth video buffer<small>Downloads every frame ahead for stutter-free VPN playback &amp; replay</small></span><i class="switch" aria-hidden="true"></i></button>
+    <label><svg><use href="#sliders"/></svg><span>Quality<small>Best is for fast networks. Compatibility fixes odd colors</small></span><select id="quality" aria-label="Streaming quality"><option value="best">Best</option><option value="clear">High</option><option value="auto">Balanced</option><option value="fast">Data saver</option><option value="safe">Compatibility</option></select></label>
+    <button id="smooth" role="switch" aria-checked="true"><svg><use href="#clock"/></svg><span>Smooth video buffer<small>Evens out videos while you only watch. Touching the page turns it off for a moment</small></span><i class="switch" aria-hidden="true"></i></button>
     <button id="hd" role="switch" aria-checked="false"><svg><use href="#expand"/></svg><span>Adaptive 1080p<small>Fits the screen and adjusts to your connection</small></span><i class="switch" aria-hidden="true"></i></button>
     <button id="gpu" role="switch" aria-checked="false"><svg><use href="#chip"/></svg><span>Hardware acceleration<small>Uses the PC’s graphics card. Restarts the browser</small></span><i class="switch" aria-hidden="true"></i></button>
   </div>

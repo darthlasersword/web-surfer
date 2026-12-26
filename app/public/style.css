@@ -33,7 +33,6 @@ main{position:relative;isolation:isolate;flex:1;min-height:0}
 .panel{position:relative;z-index:1;width:min(100%,560px);text-align:center;margin:auto}
 h1{display:flex;align-items:center;justify-content:center;gap:11px;font-size:clamp(1.85rem,3.2vw,2.5rem);letter-spacing:-.05em;line-height:1.15;font-weight:630;margin:0 0 22px;font-family:var(--font-display,inherit)}
 h1 img{width:1.2em}
-h1 b{font-weight:630;color:var(--accent)}
 #search{color:var(--muted);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-search);box-shadow:0 6px 20px #0002,0 1px 3px #0002;padding:0 8px 0 16px;height:52px;gap:11px}
 #search>svg{width:18px;height:18px}
 #search:hover{background:var(--surface2)}
@@ -210,6 +209,8 @@ body.wide header,body.wide #strip{display:none}
   #newTab,.tab .close{width:38px;height:38px}
   #newTab{width:100%}
   #leave{width:38px;height:38px;opacity:.65}
+  /* The page ends above the bar, so whatever a site keeps at the bottom can be reached. */
+  body:not(.small,.wide) #page:has(>#screen:not([hidden])){margin-bottom:var(--above)}
   body.small header,body.small #strip{display:none!important}
   body.small{--above:calc(var(--foot) + 2px)}
   header:after{content:'';position:absolute;top:3px;left:50%;width:30px;height:3px;margin-left:-15px;border-radius:2px;background:var(--fg2);opacity:.35;pointer-events:none}

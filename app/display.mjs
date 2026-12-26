@@ -1,13 +1,14 @@
-// Every frame is an independent complete image in screencast/still mode, or a sharp
-// post-motion still layered cleanly atop 60 fps WebCodecs stream frames.
+// The picture side of a tab. Most viewers get a video stream (see capture.mjs), plus a
+// sharp still when the page rests. Others get every frame as a complete image.
 export const profiles = {
-  ultra:{fps:60, max:2560, jpeg:95, bitrate:22_000_000, bufferAll:true},
+  best: {fps:60, max:2560, jpeg:95, bitrate:22_000_000, bufferAll:true},
   auto: {fps:60, max:1920, jpeg:84, bitrate:9_500_000,  bufferAll:true},
   fast: {fps:30, max:1280, jpeg:62, bitrate:3_500_000,  bufferAll:true},
   clear:{fps:60, max:1920, jpeg:92, bitrate:15_000_000, bufferAll:true},
   safe: {fps:15, max:1920, png:true}
 }
 const ignore=()=>{}
+const STILL_CHUNK=24000
 // Short side and JPEG quality to use while the picture is moving. A still page
 // always gets the first one, so text is sharp as soon as it stops.
 const levels=[1080,720,480,360]
@@ -48,6 +49,7 @@ export class Display {
     this.rates=[]
     this.delivered=0
     this.trip=Infinity
+    this.stillSerial=0
     this.cdp.on('Page.screencastFrame',({sessionId,data,metadata})=>{
       this.cdp.send('Page.screencastFrameAck',{sessionId}).catch(ignore)
       if(!this.running||this.png||this.tab.webcodecsStreaming)return
@@ -70,7 +72,7 @@ export class Display {
     return !!vws&&vws.readyState===1&&vws!==this.tab.owner.ws
   }
   interactive(now=performance.now()){
-    return this.scrolling||now-(this.tab.owner?.lastInput??-Infinity)<220
+    return !!this.scrolling||now-(this.tab.owner?.lastInput??-Infinity)<400
   }
   // The picture size for a level. The page itself keeps its size and layout.
   frame(level){
@@ -91,11 +93,10 @@ export class Display {
   // Under a finger, keeping up matters more than detail.
   scroll(){
     clearTimeout(this.lifted)
-    this.lifted=setTimeout(()=>{this.scrolling=false;this.recast();this.tab.syncVideoTap?.(false)},1500)
+    this.lifted=setTimeout(()=>{this.scrolling=false;this.recast()},1500)
     this.scrolling=true
     this.motion()
     this.recast()
-    this.tab.syncVideoTap?.(false)
   }
   cast(){
     const level=this.level(),f=this.frame(level)
@@ -133,7 +134,7 @@ export class Display {
   }
   async stop(){
     this.order++
-    this.sample=null
+    this.sample=this.sharp=null
     clearTimeout(this.rest)
     clearTimeout(this.lifted)
     this.scrolling=this.moving=false
@@ -175,10 +176,32 @@ export class Display {
     if(this.png)this.capture(generation)
     else this.refresh()
   }
-  // Paints one crisp 4:4:4/high-Q still frame right after WebCodecs motion pauses.
-  sharpen(){
-    if(!this.running||this.png)return
-    this.capture(this.order,true)
+  // Sends the sharp picture of a page at rest in small pieces. The next movement or touch
+  // drops the rest of it, so it is never in the way of what comes after.
+  still(data,stamp){
+    if(!this.running||this.png||this.interactive())return
+    this.sharp={data,stamp,serial:this.stillSerial=(this.stillSerial+1)>>>0,sent:0,room:2,times:[]}
+    this.pushStill()
+  }
+  pushStill(){
+    const s=this.sharp,{owner}=this.tab
+    if(!s)return
+    const sock=this.hasDedicatedLane()?owner.videoWs:owner.ws
+    while(s.sent<s.data.length&&s.times.length<s.room&&sock?.readyState===1){
+      const piece=s.data.subarray(s.sent,s.sent+STILL_CHUNK),head=Buffer.allocUnsafe(8)
+      head.writeUInt32BE(s.data.length,0);head.writeUInt32BE(s.sent,4)
+      s.sent+=piece.length;s.times.push(performance.now())
+      this.tab.packet('S',Buffer.concat([head,piece]),s.serial,s.stamp)
+    }
+    if(s.sent>=s.data.length)this.sharp=null
+  }
+  // Speeds up for as long as the pieces don't start to queue.
+  ackStill(serial){
+    const s=this.sharp
+    if(s?.serial!==serial||!s.times.length)return
+    const trip=performance.now()-s.times.shift()
+    s.room=trip>this.tab.owner.pace.base+40?Math.max(1,s.room-1):Math.min(24,s.room+1)
+    this.pushStill()
   }
   refresh(){
     if(!this.running||this.png)return
@@ -187,27 +210,28 @@ export class Display {
     const start=performance.now(), generation=this.order
     clearTimeout(this.rescue)
     this.rescue=setTimeout(()=>{
+      // The encoder repeats its own last picture instead. A screenshot would only delay it.
+      if(this.tab.webcodecsStreaming)return
       if(this.lastUpdate<=start && this.order===generation)this.capture(generation)
     },50)
   }
-  async capture(generation,sharpStill=false){
+  async capture(generation){
     if(!this.running || this.order!==generation)return
     await this.tab.sizing
     if(!this.running || this.order!==generation)return
     const started=performance.now()
     try{
-      const q=sharpStill?Math.max(94,this.tab.owner.profile.jpeg||92):this.tab.owner.profile.jpeg
-      const options=this.png?{format:'png'}:{format:'jpeg',quality:q}
+      const options=this.png?{format:'png'}:{format:'jpeg',quality:this.tab.owner.profile.jpeg}
       const shot=this.cdp.send('Page.captureScreenshot',{...options,fromSurface:true,captureBeyondViewport:false})
       this.shot=shot
       const {data}=await shot.finally(()=>{if(this.shot===shot)this.shot=null})
-      if(this.order===generation&&(sharpStill||this.lastUpdate<=started)&&data!==this.lastImage){
+      if(this.order===generation&&this.lastUpdate<=started&&data!==this.lastImage){
         if(this.png)this.lastImage=data
         const raw=typeof data==='string'?Buffer.from(data,'base64'):data
         this.queue(raw,started)
       }
     }catch{
-      if(this.order===generation&&!this.png&&!sharpStill)this.refresh()
+      if(this.order===generation&&!this.png)this.refresh()
     }
     if(this.order===generation&&this.png){
       const delay=Math.max(8,1000/this.tab.owner.profile.fps-(performance.now()-started))
@@ -258,13 +282,11 @@ export class Display {
       owner.target=levels[at+1]
       this.sample=null
       this.recast()
-      this.tab.syncVideoTap?.(false)
     }else if(at>0&&now-s.clean>=(owner.patience||6000)){
       owner.target=levels[at-1]
       owner.raisedAt=now
       this.sample=null
       this.recast()
-      this.tab.syncVideoTap?.(false)
     }else{s.start=now;s.total=s.late=0}
   }
   ack(serial){
@@ -285,6 +307,7 @@ export class Display {
   }
   // On a shared single socket, keep little more than one round trip on the way so audio isn't delayed.
   // On the dedicated /video lane, open a full BDP window (up to 32 frames / 800 ms RTT) for 60 fps VPN throughput!
+  // While someone scrolls or drags, the next picture matters more than a full pipe.
   room(audioOn,buffered,dedicated){
     const most=dedicated?32:(audioOn&&buffered>32768?2:4)
     if(this.inFlight.size>=most)return false
@@ -292,7 +315,7 @@ export class Display {
     let rate=0,waiting=0
     for(const r of this.rates)rate=Math.max(rate,r.rate)
     for(const f of this.inFlight.values())waiting+=f.size
-    const horizon=dedicated?(Math.min(this.trip,800)+90):(Math.min(this.trip,250)+25)
+    const horizon=dedicated?(Math.min(this.trip,800)+(this.interactive()?25:90)):(Math.min(this.trip,250)+25)
     return waiting<rate*horizon
   }
   flush(){

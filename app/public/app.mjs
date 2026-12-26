@@ -30,17 +30,17 @@ const orb=floating($('orb'),$('orbOpen'),()=>document.body.classList.contains('s
 let timer,ws,videoWs,active,sequence=0,ready=false,restarting=false,relaunchNotice='',gpu=!!read('gpu',true)
 let resume=read('resume','',SESSION),closedTabs=[]
 const ackBuf=new ArrayBuffer(9),ackView=new DataView(ackBuf)
-ackView.setUint8(0,65)
-function sendAck(tab,serial){
+function sendAck(tab,serial,kind){
   if(videoWs?.readyState===WebSocket.OPEN){
+    ackView.setUint8(0,kind==='J'?65:kind.charCodeAt(0))
     ackView.setUint32(1,tab,false)
     ackView.setUint32(5,serial,false)
     videoWs.send(ackBuf)
-  }else send({type:'ack',tab,serial})
+  }else send({type:'ack',tab,serial,kind})
 }
 const player=new Player(screen,send,sendAck)
 const transfer=new Transfer(send,notify)
-const input=controls(screen,$('keys'),send,player,notify,transfer,{hotkey,zoom:gesture})
+const input=controls(screen,$('keys'),send,player,notify,transfer,{hotkey,zoom:stepZoom,tapped})
 const picker=pickers(screen,send,()=>input.at)
 const ask=asks(send,screen)
 const shelf=library({bookmarks,send,notify,
@@ -50,7 +50,8 @@ const shelf=library({bookmarks,send,notify,
     openURL(active,url)
   },
   edit:i=>edit('bookmarks',i)})
-$('quality').value=read('quality','auto')
+const quality=value=>value==='ultra'?'best':value
+$('quality').value=quality(read('quality','auto'))
 if(!$('quality').value)$('quality').value='auto'
 let block=!!read('block',true),hd=!!read('adaptive',true),smooth=!!read('smooth',true),sites=read('sites',''),wiping=false,forgetPending=false
 let darken=!!read('darken',false),engine=engines[read('engine','')]?read('engine',''):'google'
@@ -62,7 +63,7 @@ function switches(){
 switches()
 $('smooth').onclick=()=>{
   smooth=!smooth;write('smooth',smooth);player.setSmooth(smooth);switches()
-  notify(smooth?'Smooth video buffer on (downloads every frame ahead).':'Low-latency live mode on.')
+  notify(smooth?'Videos play a moment behind, for fewer stutters.':'Videos play with as little delay as possible.')
 }
 $('hd').onclick=()=>{
   hd=!hd;write('adaptive',hd);switches()
@@ -185,6 +186,7 @@ function activate(t,focus=false){
   }
   input.reset()
   player.clear()
+  fields=[];typing(false)
   $('toast').hidden=true
   screen.style.cursor='default'
   bar.blur();$('query').blur();$('keys').blur()
@@ -340,8 +342,12 @@ header.ontouchend=e=>{
 }
 function keyboardInset(){
   const v=window.visualViewport
-  header.style.setProperty('--lift',Math.max(0,innerHeight-v.height-v.offsetTop)+'px')
+  const lift=Math.max(0,innerHeight-v.height-v.offsetTop)
+  header.style.setProperty('--lift',lift+'px')
+  // iPhones lay the keyboard over the page. Give the remote page only what is left.
+  $('page').style.marginBottom=lift>80&&document.activeElement===$('keys')?lift+'px':''
 }
+for(const type of ['focus','blur'])$('keys').addEventListener(type,()=>keyboardInset())
 window.visualViewport?.addEventListener('resize',keyboardInset)
 window.visualViewport?.addEventListener('scroll',keyboardInset)
 $('newTab').onclick=()=>newTab('',true,undefined,false,true)
@@ -378,7 +384,9 @@ function preferredVideoCodec(){
   return !player.webcodecsFailed&&typeof VideoDecoder==='function'&&typeof EncodedVideoChunk==='function'?'h264':''
 }
 function hello(){send({type:'hello',...dimensions(),device:deviceHint,quality:$('quality').value,gpu,block,allow:[...allowed],theme:theme.get(),darken,touch:coarse.matches,muted:player.muted,sites,wipe:wiping,audio:'qoa',video:preferredVideoCodec(),resume:wiping?'':resume})}
+let relane
 function closeVideoSocket(){
+  clearTimeout(relane)
   const v=videoWs
   videoWs=null
   if(v)try{v.close()}catch{}
@@ -400,7 +408,13 @@ function connectVideo(token){
     heard=performance.now()
     if(typeof e.data!=='string')player.packet(e.data,$('direct').hidden?active.id:0)
   }
-  sock.onclose=()=>{if(videoWs===sock)videoWs=null}
+  // Without its own lane, video would hold up everything else. Get it back.
+  sock.onclose=()=>{
+    if(videoWs!==sock)return
+    videoWs=null
+    clearTimeout(relane)
+    relane=setTimeout(()=>{if(!videoWs&&ready&&resume===token)connectVideo(token)},1500)
+  }
 }
 function problem(t,message){
   t.error=message;t.loading=false;t.pending=false
@@ -636,9 +650,16 @@ function message(m){
     case 'cursor':
       if(t!==active)return
       screen.style.cursor=m.cursor
-      typing(m.editable&&coarse.matches&&!screen.hidden)
-      if(!m.editable&&document.activeElement===$('keys'))screen.focus()
       return
+    case 'editing':
+      if(t!==active)return
+      clearTimeout(guess)
+      typing(m.on&&coarse.matches&&!screen.hidden)
+      $('keys').inputMode=m.mode||''
+      if(m.on&&m.tapped&&coarse.matches&&!screen.hidden&&navigator.userActivation?.isActive!==false)keyboard()
+      if(!m.on&&document.activeElement===$('keys'))screen.focus()
+      return
+    case 'fields':if(t===active)fields=m.boxes;return
     case 'clipboard':if(t===active)transfer.copy(m).catch(()=>notify('Couldn’t copy from the page.'));return
     case 'dialog':case 'signin':
       ask.receive(t,m,t===active)
@@ -655,7 +676,7 @@ function message(m){
       return
   }
 }
-player.onframe=()=>{if(active.url&&!active.error&&screen.hidden&&$('direct').hidden)show('screen')}
+player.onframe=()=>{if(active?.url&&!active.error&&screen.hidden&&$('direct').hidden)show('screen')}
 player.onerror=()=>{
   if($('quality').value!=='safe'){
     $('quality').value='safe';$('quality').onchange()
@@ -929,7 +950,7 @@ $('sound').onclick=()=>{
   $('sound').querySelector('span').textContent=player.muted?'Unmute audio':'Mute audio'
   if(active.url)screen.focus()
 }
-$('typeHere').onclick=$('orbKeys').onclick=$('kb').onclick=()=>{if(active.url)$('keys').focus();else $('query').focus()}
+$('typeHere').onclick=$('orbKeys').onclick=$('kb').onclick=()=>{if(active.url)keyboard();else $('query').focus()}
 $('quality').onchange=()=>{
   write('quality',$('quality').value)
   if(ready)send({type:'quality',value:$('quality').value})
@@ -1080,6 +1101,21 @@ function shrink(value){
   orb.place()
   if(value){bar.blur();setMenu(false);showTabs(false);showSite(false)}
 }
+// A phone only opens its keyboard during the tap itself, which is over before the page can
+// answer. So go by where it last said its text fields are, and put the keyboard away again
+// if the tap turns out to have done something else.
+let fields=[],guess
+function keyboard(){
+  if(document.activeElement!==$('keys'))$('keys').focus({preventScroll:true})
+}
+function tapped({x,y}){
+  if(!coarse.matches||!active?.url||!ready)return
+  if(!fields.some(([l,t,w,h])=>x>=l&&x<=l+w&&y>=t&&y<=t+h))return
+  if(document.activeElement===$('keys'))return
+  keyboard()
+  clearTimeout(guess)
+  guess=setTimeout(()=>{if(document.activeElement===$('keys'))screen.focus()},2500)
+}
 function typing(on){$('typeHere').hidden=$('orbKeys').hidden=!on}
 $('shrink').onclick=()=>shrink(true)
 phone.addEventListener('change',()=>orb.place())
@@ -1115,16 +1151,6 @@ function stepZoom(by){
 }
 $('zoomIn').onclick=()=>stepZoom(1);$('zoomOut').onclick=()=>stepZoom(-1)
 $('zoomReset').onclick=$('zoomed').onclick=()=>setZoom(100)
-let pinchFrom=1,pinchTimer
-function gesture(kind,value){
-  if(kind==='step')return stepZoom(value)
-  if(kind==='start'){pinchFrom=active.zoom||1;return}
-  if(kind!=='to')return
-  const next=Math.round(pinchFrom*value*20)*5
-  if(pinchTimer||next===Math.round(active.zoom*100))return
-  pinchTimer=setTimeout(()=>{pinchTimer=0},90)
-  setZoom(next)
-}
 
 // Find in page.
 function openFind(){
@@ -1238,7 +1264,7 @@ $('restore').onchange=async()=>{
     if(Object.hasOwn(engines,o.engine)){engine=$('engine').value=o.engine;write('engine',engine)}
     if(Array.isArray(o.allow)){for(const h of o.allow)if(typeof h==='string')allowed.add(h);write('allow',[...allowed]);send({type:'allow',hosts:[...allowed]})}
     if(o.zooms&&typeof o.zooms==='object'){for(const [h,z] of Object.entries(o.zooms))if(z>=.25&&z<=5)zooms[h]=z;write('zooms',zooms)}
-    if(['ultra','auto','fast','clear','safe'].includes(o.quality)&&o.quality!==$('quality').value){$('quality').value=o.quality;$('quality').onchange()}
+    if(['best','auto','fast','clear','safe'].includes(quality(o.quality))&&quality(o.quality)!==$('quality').value){$('quality').value=quality(o.quality);$('quality').onchange()}
     for(const [id,now,want] of [['darken',darken,o.darken],['block',block,o.block],['hd',hd,o.adaptive],['smooth',smooth,o.smooth],['dark',theme.get()==='dark',o.theme&&o.theme==='dark']])if(typeof want==='boolean'&&now!==want)$(id).click()
     shortcuts();updateStar();shelf.render()
     $('settings').close();notify('Backup restored. '+added.length+(added.length===1?' bookmark':' bookmarks')+' added.')

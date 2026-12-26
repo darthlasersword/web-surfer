@@ -7,7 +7,7 @@ export class Player {
     this.canvas=canvas
     this.ctx=canvas.getContext('2d',{alpha:false})
     this.send=send
-    this.ackSend=ackSend||((tab,serial)=>this.send({type:'ack',tab,serial}))
+    this.ackSend=ackSend||((tab,serial,kind)=>this.send({type:'ack',tab,serial,kind}))
     this.generation=0
     this.muted=false
     this.smoothBuffer=false
@@ -47,6 +47,9 @@ export class Player {
     this.replaying=false
     this.replayTimer=0
     this.liveHold=[]
+    // The sharp picture of a page at rest, which arrives in pieces
+    this.still=null
+    this.hurriedUntil=-Infinity
     this.resetPace()
     this.resetJitter()
   }
@@ -66,15 +69,21 @@ export class Player {
     this.trips=[]
     this.lead=0
     this.wobble=0
+    this.leadAt=0
     this.pacedAt=0
     this.steady=0
-    this.hurried=-Infinity
   }
-  // Someone is touching or typing. Show the result at once.
-  hurry(){
-    this.hurried=performance.now()
+  // Someone is touching, scrolling or typing. For this long, show each picture the moment
+  // it arrives, even ahead of the sound, since a page that trails the finger is far worse.
+  hurry(ms=400){
+    this.hurriedUntil=Math.max(this.hurriedUntil,performance.now()+ms)
     this.lead=0
     if(this.replaying)this.stopReplay()
+  }
+  hurried(now=performance.now()){return now<this.hurriedUntil&&!this.replaying}
+  // Whether pictures wait for their turn on a clock, or are shown on arrival.
+  timed(now=performance.now()){
+    return !this.hurried(now)&&(this.syncActive(now)||this.steady>=4&&now-this.pacedAt<=500)
   }
   observeVideo(stamp,now){
     const gap=now-this.pacedAt
@@ -87,20 +96,25 @@ export class Player {
     for(const t of this.trips)min=Math.min(min,t.min)
     this.base=min
     this.wobble=Math.max(Math.min(trip-min,260),this.wobble*Math.exp(-Math.min(gap,1000)/4000))
-    const ready=this.steady>=4&&now-this.hurried>150
-    const floor=this.smoothBuffer&&now-this.hurried>400?110:8
-    const cap=this.smoothBuffer?380:170
-    const want=ready?Math.min(cap,Math.max(floor,8+this.wobble*1.05)):0
-    // Slide into place, so starting to pace never looks like a pause.
-    if(want>this.lead)this.lead=Math.min(want,this.lead+Math.min(gap,150)*.22)
-    else this.lead=Math.max(want,this.lead-Math.min(gap,150)*.05)
     this.pacedAt=now
-    return ready
+    return !this.hurried(now)&&this.steady>=4
   }
+  // The host time of the picture that belongs on screen now, or null to show the newest.
+  // It runs `lead` behind the quickest picture: enough to even out the network, or to match
+  // the sound. After someone lets go it falls back slowly, as slight slow motion, not a pause.
   clockStamp(now=performance.now()){
+    const gap=Math.min(100,Math.max(0,now-(this.leadAt||now)))
+    this.leadAt=now
+    if(this.hurried(now)){this.lead=0;return null}
     const heard=this.heardStamp(now)
-    if(heard!==null)return heard
-    if(this.steady<4||now-this.pacedAt>500||now-this.hurried<=150)return null
+    if(heard!==null&&!this.trips.length)return heard
+    let want
+    if(heard!==null)want=Math.max(0,Math.min(2000,this.signedDelta(now-this.base,heard)))
+    else if(this.steady<4||now-this.pacedAt>500)return null
+    else want=Math.min(this.smoothBuffer?380:170,Math.max(this.smoothBuffer?110:8,8+this.wobble*1.05))
+    if(heard!==null&&now-this.hurriedUntil>4000&&Math.abs(want-this.lead)>40)this.lead=want
+    else if(want>this.lead)this.lead=Math.min(want,this.lead+gap*.15)
+    else this.lead=Math.max(want,this.lead-gap*.15)
     return now-this.base-this.lead
   }
   resetJitter(){
@@ -159,7 +173,7 @@ export class Player {
     if(this.underrunBoost>0&&now-this.lastUnderrunAt>5000){
       this.underrunBoost=Math.max(0,this.underrunBoost-dt*0.004)
     }
-    const floor=this.smoothBuffer&&now-this.hurried>300?160:36
+    const floor=this.smoothBuffer?160:36
     const ceiling=this.smoothBuffer?1200:720
     const rawTarget=36+Math.max(this.jitter*3,this.peakJitter*1.15)+this.underrunBoost
     this.targetBufferMs=Math.max(floor,Math.min(ceiling,rawTarget))
@@ -299,13 +313,14 @@ export class Player {
     this.vdecCodecId=-1
     this.vdecPending=0
     this.vdecMeta.clear()
+    for(const item of this.h264Queue)item.done?.()
     this.h264Queue.length=0
     this.h264Synced=false
   }
   clear(){
     this.stopReplay(false)
     this.replayLog.length=0
-    this.replayBytes=0
+    this.replayBytes=this.replayKeys=0
     this.liveHold.length=0
     this.silence()
     this.generation++
@@ -318,7 +333,7 @@ export class Player {
     for(const item of this.encodedQueue)item.done?.()
     this.encodedQueue.length=0
     this.pending?.done()
-    this.pending=null
+    this.pending=this.still=null
     this.resetPace()
     this.video=false
     this.ctx.clearRect(0,0,this.canvas.width,this.canvas.height)
@@ -466,6 +481,29 @@ export class Player {
     this.decodeQueue()
     this.scheduleRender()
   }
+  // Pieces of the sharp picture that follows the video once a page rests. Any newer video
+  // picture makes it out of date.
+  addStill(buffer,serial){
+    const view=new DataView(buffer,13),total=view.getUint32(0),offset=view.getUint32(4),piece=new Uint8Array(buffer,21)
+    if(!offset)this.still=total<=3e7?{serial,after:this.order,bytes:new Uint8Array(total),got:0}:null
+    const s=this.still
+    if(s?.serial!==serial||offset!==s.got||offset+piece.length>s.bytes.length||s.after!==this.order){this.still=null;return}
+    s.bytes.set(piece,offset);s.got+=piece.length
+    if(s.got<s.bytes.length)return
+    this.still=null
+    const generation=this.generation
+    this.decode(new Blob([s.bytes],{type:'image/jpeg'})).then(img=>{
+      if(this.generation!==generation||this.order!==s.after||this.replaying)img.close?.()
+      else this.showStill(img,++this.order)
+    },()=>{})
+  }
+  // The last video pictures may still be waiting for their moment. Let them pass first.
+  showStill(img,id){
+    if(this.timed()&&(this.readyFrames.length||this.vdecPending>0||this.h264Queue.length)){
+      this.insertReadyFrame({img,stamp:this.lastStamp,id,receivedAt:performance.now()})
+      this.scheduleRender()
+    }else this.drawBitmap(img,id)
+  }
   // 4-way parallel multi-core createImageBitmap worker pool with strict presentation ordering!
   decodeQueue(){
     const maxParallel=4,maxReady=8
@@ -524,23 +562,19 @@ export class Player {
           this.vdecPending=Math.max(0,this.vdecPending-1)
           const meta=this.vdecMeta.get(vf.timestamp)
           this.vdecMeta.delete(vf.timestamp)
+          meta?.done?.()
           if(this.generation!==generation||!meta){
             vf.close()
             return
           }
-          if(!this.observeVideoSynced(nowOrPerf())&&this.readyFrames.length===0&&this.h264Queue.length===0){
-            this.drawBitmap(vf,meta.id)
-          }else{
-            this.insertReadyFrame({img:vf,stamp:meta.stamp,id:meta.id,receivedAt:meta.receivedAt})
-            this.scheduleRender()
-          }
+          this.insertReadyFrame({img:vf,stamp:meta.stamp,id:meta.id,receivedAt:meta.receivedAt})
+          this.scheduleRender()
           this.pumpVideoDecoder()
         },
         error:()=>{
           if(this.generation===generation)this.fallbackToJpeg()
         }
       })
-      const nowOrPerf=()=>performance.now()
       dec.configure({codec:codecName,optimizeForLatency:true})
       if(dec.state!=='configured'){
         try{dec.close()}catch{}
@@ -555,11 +589,8 @@ export class Player {
       return false
     }
   }
-  observeVideoSynced(now){
-    return this.syncActive(now)||(this.steady>=4&&now-this.pacedAt<=500&&now-this.hurried>150)
-  }
-  enqueueWebCodecs(buffer,tab,stamp,now){
-    if(this.webcodecsFailed||buffer.byteLength<=14)return
+  enqueueWebCodecs(buffer,tab,stamp,now,done){
+    if(this.webcodecsFailed||buffer.byteLength<=14)return done()
     const flags=new Uint8Array(buffer,13,1)[0]
     const isKey=(flags&1)===1
     const codecId=(flags>>>2)&3
@@ -569,7 +600,7 @@ export class Player {
           this.lastKeyReqAt=now
           this.send({type:'keyframe',tab})
         }
-        return
+        return done()
       }
       this.h264Synced=true
     }
@@ -578,11 +609,15 @@ export class Player {
     if(this.h264Queue.length>=300){
       let lastKey=-1
       for(let i=this.h264Queue.length-1;i>=1;i--){if(this.h264Queue[i].isKey){lastKey=i;break}}
-      if(lastKey>0)this.h264Queue.splice(0,lastKey)
-      else if(isKey)this.h264Queue.length=0
+      for(const old of this.h264Queue.splice(0,lastKey>0?lastKey:isKey?this.h264Queue.length:0))old.done?.()
     }
     this.observeVideo(stamp,now)
-    this.h264Queue.push({buffer,isKey,codecId,stamp,id:++this.order,receivedAt:now})
+    this.lastStamp=stamp
+    // Pictures that wait for their moment have arrived all the same. Otherwise the answer
+    // goes out once decoded, so a slow phone gets fewer pictures instead of older ones.
+    const waits=this.timed(now)
+    if(waits)done()
+    this.h264Queue.push({buffer,isKey,codecId,stamp,id:++this.order,receivedAt:now,done:waits?null:done})
     this.pumpVideoDecoder()
     this.scheduleRender()
   }
@@ -592,7 +627,7 @@ export class Player {
       const item=this.h264Queue.shift()
       if(!this.ensureVideoDecoder(item.codecId,this.generation))return
       const ts=++this.vdecSeq*16667
-      this.vdecMeta.set(ts,{id:item.id,stamp:item.stamp,receivedAt:item.receivedAt})
+      this.vdecMeta.set(ts,{id:item.id,stamp:item.stamp,receivedAt:item.receivedAt,done:item.done})
       if(this.vdecMeta.size>64){
         const oldest=this.vdecMeta.keys().next().value
         this.vdecMeta.delete(oldest)
@@ -607,6 +642,7 @@ export class Player {
       }catch{
         this.vdecPending=Math.max(0,this.vdecPending-1)
         this.vdecMeta.delete(ts)
+        item.done?.()
         this.h264Synced=false
         return
       }
@@ -762,9 +798,12 @@ export class Player {
     const entry={at:now,kind,stamp,isKey:isKeyH264||kind===74||kind===80,buffer}
     this.replayLog.push(entry)
     this.replayBytes+=buffer.byteLength
-    while(this.replayLog.length>2&&(this.replayBytes>25165824||now-this.replayLog[0].at>14000)){
+    // A replay can only begin at a full picture, so keep the last of those however old.
+    let keys=this.replayKeys=(this.replayKeys||0)+(entry.isKey?1:0)
+    while(this.replayLog.length>2&&(this.replayBytes>25165824||now-this.replayLog[0].at>14000&&!(this.replayLog[0].isKey&&keys<2))){
       const old=this.replayLog.shift()
       this.replayBytes-=old.buffer.byteLength
+      if(old.isKey)keys=--this.replayKeys
     }
   }
   canReplay(){
@@ -845,13 +884,14 @@ export class Player {
     const kind=header.getUint8(0),tab=header.getUint32(1),serial=header.getUint32(5)
     const now=performance.now()
     if(kind===72){
-      this.enqueueWebCodecs(buffer,tab,stamp,now)
+      this.enqueueWebCodecs(buffer,tab,stamp,now,fromReplay?()=>{}:()=>this.ackSend(tab,serial,'H'))
       return
     }
+    if(kind===83){this.addStill(buffer,serial);return}
     if(kind===74||kind===80){
-      const done=fromReplay?()=>{}:()=>this.ackSend(tab,serial)
+      const done=fromReplay?()=>{}:()=>this.ackSend(tab,serial,'J')
       const paced=this.observeVideo(stamp,now)
-      if(paced||this.syncActive(now)){
+      if(paced||this.timed(now)){
         this.enqueueVideoSync(buffer,kind,done,stamp,now)
         return
       }
@@ -866,16 +906,16 @@ export class Player {
     if(buffer.byteLength<=13)return
     const header=new DataView(buffer)
     const kind=header.getUint8(0),tab=header.getUint32(1),serial=header.getUint32(5),stamp=header.getUint32(9)
-    if(tab!==activeId){
-      if(kind===74||kind===80)this.ackSend(tab,serial)
-      return
-    }
+    const answer=()=>{if([72,74,80,83].includes(kind))this.ackSend(tab,serial,kind===72?'H':kind===83?'S':'J')}
+    if(tab!==activeId)return answer()
+    if(kind===83)answer()
     const now=performance.now()
     if(kind===72||kind===74||kind===80||kind===65||kind===81||kind===90){
       this.recordForReplay(kind,buffer,stamp,now)
     }
     if(this.replaying){
-      if(kind===74||kind===80)this.ackSend(tab,serial)
+      if(kind===83)return
+      answer()
       this.liveHold.push(buffer)
       if(this.liveHold.length>240)this.liveHold.shift()
       return

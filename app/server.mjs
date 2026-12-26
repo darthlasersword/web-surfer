@@ -121,9 +121,9 @@ export function createHost({gate=createGate(), identify=identifyDevice, makeSess
         })
         ws.on('message',(data,isBinary)=>{
           if(isBinary){
-            // Compact 9-byte binary frame ack: [65 ('A'), tab:u32, serial:u32]
-            if(bound&&data.length===9&&data[0]===65){
-              bound.session.receive({type:'ack',tab:data.readUInt32BE(1),serial:data.readUInt32BE(5)})
+            // The viewer has a picture: [its kind, tab:u32, serial:u32], where 65 is any complete image.
+            if(bound&&data.length===9&&[65,72,83].includes(data[0])){
+              bound.session.receive({type:'ack',kind:String.fromCharCode(data[0]),tab:data.readUInt32BE(1),serial:data.readUInt32BE(5)})
             }
             return
           }
@@ -249,7 +249,7 @@ export function createHost({gate=createGate(), identify=identifyDevice, makeSess
         session.starting=session.start(msg)
         session.starting.then(()=>{mineNow.started=true},err=>{
           if(restarting||ws.readyState!==1)return
-          const message=err instanceof BundleError||err instanceof SiteError ? err.message : 'The bundled Thorium browser could not start. Run Troubleshoot Web Surfer Ultra.bat on the host PC.'
+          const message=err instanceof BundleError||err instanceof SiteError ? err.message : 'The bundled Thorium browser could not start. Run Troubleshoot Web Surfer.bat on the host PC.'
           console.error('Browser startup failed.',err.message.split('\n')[0])
           ws.send(JSON.stringify({type:'fatal',message}))
           ws.close(1011,'Startup failed')
@@ -294,7 +294,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   host.server.listen(port,'127.0.0.1',()=>{
     const listeningPort = host.server.address().port
     console.log(`
-  Web Surfer Ultra
+  Web Surfer
 
   On this PC     http://127.0.0.1:${listeningPort}
   Private HTTPS  tailscale serve --bg ${listeningPort}

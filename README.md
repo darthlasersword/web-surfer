@@ -4,7 +4,7 @@ Web Surfer runs a private browser on your Windows PC and lets you use it from a 
 
 ## Getting started
 
-Download `WebSurfer.zip` from the Releases page and extract the whole thing to a folder. The ZIP already includes the browser and everything else it needs, so there's nothing to install. When you're ready, double-click `Start Web Surfer Ultra.bat`. It first asks whether you want to use Web Surfer from other devices through Tailscale, and if you only plan to use it on this PC, press `N`. Then open `http://127.0.0.1:8787` in your browser and start browsing. Keep the Web Surfer window open while you use it, and press `Ctrl+C` in that window when you want to stop.
+Download `WebSurfer.zip` from the Releases page and extract the whole thing to a folder. The ZIP already includes the browser and everything else it needs, so there's nothing to install. When you're ready, double-click `Start Web Surfer.bat`. It first asks whether you want to use Web Surfer from other devices through Tailscale, and if you only plan to use it on this PC, press `N`. Then open `http://127.0.0.1:8787` in your browser and start browsing. Keep the Web Surfer window open while you use it, and press `Ctrl+C` in that window when you want to stop.
 
 ## Using it from your phone or another PC
 
@@ -14,11 +14,11 @@ The first time a new device connects, the Web Surfer window on your PC asks whet
 
 ## Everyday use
 
-Web Surfer works like a normal browser with tabs, bookmarks and a built-in ad blocker. You can switch between dark and light mode from the menu, and video and audio play through the stream. If a YouTube video stalls, paste its link into the address bar and choose Play on this device to watch it directly on your phone instead.
+Web Surfer works like a normal browser with tabs, bookmarks and a built-in ad blocker. You can switch between dark and light mode from the menu, and video and audio play through the stream. On a phone, tapping, swiping, pinching and holding work the way they do in the phone's own browser. If a YouTube video stalls, paste its link into the address bar and choose Play on this device to watch it directly on your phone instead.
 
 ## If something goes wrong
 
-Run `Troubleshoot Web Surfer Ultra.bat` to check that everything in the folder is intact and working. Some antivirus programs flag the launcher by mistake because the script isn't signed, but it doesn't contain anything harmful, and you can open it in Notepad to see exactly what it does. If yours blocks it, add the Web Surfer folder to its exceptions list. `READ ME FIRST.txt` in the download covers these steps and the rest of the details. If issues continue happening, check your antivirus's documentation or support resources for more help.
+Run `Troubleshoot Web Surfer.bat` to check that everything in the folder is intact and working. Some antivirus programs flag the launcher by mistake because the script isn't signed, but it doesn't contain anything harmful, and you can open it in Notepad to see exactly what it does. If yours blocks it, add the Web Surfer folder to its exceptions list. `READ ME FIRST.txt` in the download covers these steps and the rest of the details. If issues continue happening, check your antivirus's documentation or support resources for more help.
 
 Web Surfer runs on 64-bit Windows 10 and 11, and Linux support is planned.
 

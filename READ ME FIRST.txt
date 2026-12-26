@@ -1,23 +1,23 @@
-WEB SURFER ULTRA  2.0
+WEB SURFER  2.0
 Portable edition for 64-bit Windows
 
 What's in this folder
 
-  Start Web Surfer Ultra.bat         Double-click to run the app.
-  Troubleshoot Web Surfer Ultra.bat  Checks the package if something goes wrong.
-  READ ME FIRST.txt                  This guide.
-  app                                The app itself. You never need to open it.
+  Start Web Surfer.bat         Double-click to run the app.
+  Troubleshoot Web Surfer.bat  Checks the package if something goes wrong.
+  READ ME FIRST.txt            This guide.
+  app                          The app itself. You never need to open it.
 
 Start on your PC
 
 1. Extract the entire ZIP to a folder.
-2. Double-click “Start Web Surfer Ultra.bat” as your normal Windows user.
+2. Double-click “Start Web Surfer.bat” as your normal Windows user.
    It first asks whether to serve Web Surfer on your Tailscale network.
    Press N if you only use it on this PC, Y to turn Tailscale access on,
    or A if it's already on. It skips the question when it can see that
    Tailscale already points here. The window then shows this information.
 
-  Web Surfer Ultra
+  Web Surfer
 
   On this PC     http://127.0.0.1:8787
   Private HTTPS  tailscale serve --bg 8787
@@ -39,11 +39,12 @@ asks Windows to open your default browser. Each session gets a separate
 temporary profile. The background processes may appear as “thorium.exe” in
 Task Manager. Use the launcher at the top of this folder, not thorium.exe itself.
 
-Moving from the earlier Web Surfer
+Moving from an earlier version or Web Surfer Ultra
 
-Ultra uses the same address, so bookmarks, shortcuts, allowed devices and the
-Tailscale setting carry over. For the same reason only one of the two can run
-at a time. Close the earlier one before you start Ultra.
+Everything Web Surfer Ultra had is part of Web Surfer now. The address is the
+same, so bookmarks, shortcuts, allowed devices and the Tailscale setting carry
+over. Only one version can run at a time, so close the old one first. You can
+then delete its folder.
 
 Use it from a phone, tablet or another PC
 
@@ -93,8 +94,8 @@ control your outer browser. On a phone, swipe left or right across the bottom
 bar to change tabs. Tap the number to view, add or close tabs. Swipe down
 on the bar, or choose Menu > “Shrink bar to a circle,” to turn it into a small
 circle. Tap the circle to open the bar. Drag it anywhere on the screen, and it
-stays there next time. When you tap a text field, a keyboard button appears
-next to it.
+stays there next time. Pages then use the whole screen. Next to the circle is a
+keyboard button for text fields.
 
 Ctrl+click or middle-click a regular link to open a background tab.
 Add Shift to switch to it immediately. Links that request a new window
@@ -120,14 +121,16 @@ Shortcuts
   Ctrl and + - 0  Zoom         Alt+Left, Alt+Right  Back and forward
   Alt+R   Replay last 5s
 
-Use Command instead of Ctrl on a Mac. Ctrl with the wheel, or two fingers on
-a touch screen, also zooms. Zoom is remembered for each site.
+Use Command instead of Ctrl on a Mac. Ctrl with the wheel also zooms. This zoom
+is remembered for each site. On a touch screen, spread two fingers to magnify
+the page, which lasts until you leave it.
 
 Copy, paste and files
 
 Copy and paste work both ways between your device and the page, with text,
 formatting and images. Use Ctrl+C, Ctrl+X and Ctrl+V (Command on a Mac), or
-right-click the page. On a touch screen, press and hold. “Copy image” in that
+right-click the page. On a touch screen, press and hold for the same menu. On
+text, holding selects a word, and sliding on selects more. “Copy image” in that
 menu copies the picture under the pointer. A site's own copy button also
 reaches your device. If your browser asks, allow clipboard access. If it
 refuses a copy, tap “Copy to this device” in the message that appears.
@@ -155,27 +158,32 @@ Press / on the home screen to focus search. Right-click a shortcut to edit it.
 Use the star to save an address and the menu to find bookmarks.
 Use the square-corners button for full screen. Press Escape or tap the faint
 close button at the top right to return. On a phone, full screen shrinks the
-bar to the circle. Swiping scrolls the page as if you were touching it, and a
-flick keeps gliding. Touch the page to stop it.
-Tap a text field and use the keyboard button or Menu, then “Show keyboard.”
+bar to the circle.
 
-Web Surfer streams 60 fps hardware WebCodecs H.264 video over a dedicated lane
-and snaps to a sharp still image whenever motion stops. Balanced is the default.
-Choose “Ultra (60 fps)” for maximum bitrate, “High” for extra detail, or “Data
-saver” for slower connections. “Smooth video buffer” is on by default: it
-downloads every frame ahead for stutter-free VPN playback and lets you replay
-the last 5 seconds locally with Alt+R or Menu > “Replay last 5s.” If pages look
-green, doubled, striped or frozen, select “Compatibility” for lossless PNG
-screenshots. Hardware acceleration is on by default. Changing it in Settings
-restarts the session and closes open tabs.
+On a touch screen, sites get your actual fingers, so swiping, pinching, maps and
+drawing work as they do in the phone's own browser. A flick keeps gliding until
+you touch the page. Tap a text field and the keyboard opens. If it doesn't, use
+the keyboard button or Menu, then “Show keyboard.”
+
+Web Surfer streams pages as H.264 video at up to 60 pictures a second, on a
+connection of its own. Once a page stops moving, one sharp picture follows, and
+then nothing is sent until something changes. Browsers without video decoding
+get JPEG pictures instead. Balanced is the default quality. Choose “High” or
+“Best” for more detail on a fast network, or “Data saver” for a slow one.
+“Smooth video buffer” is on by default. It evens out video while you watch, and
+steps aside whenever you touch, scroll or type. Alt+R or Menu > “Replay last 5s”
+plays the last 5 seconds again. If pages look green, doubled, striped or
+frozen, select “Compatibility” for lossless PNG screenshots. Hardware
+acceleration is on by default. Changing it in Settings restarts the session and
+closes open tabs.
 The host pauses image and sound delivery while the viewer is hidden.
 Pages can keep running on the host during that time.
 
 Adaptive 1080p is on by default. The stream fits the available screen,
 including after phone rotation. The short side targets 1080 pixels.
 Very narrow views are limited to 3840 pixels on the long side and 5x
-magnification. If the connection can't keep up, moving pictures drop to 720,
-480 or 360 pixels until it can. A page that stops moving is always sharp, and
+magnification. If the connection can't keep up, moving pictures get lighter,
+then drop to 720, 480 or 360 pixels until it can. A page that stops moving is always sharp, and
 the page keeps its layout. Silent video is shown a fraction of a second late,
 to even out the network. Touching or typing turns that delay off.
 Turn off Adaptive 1080p to size the stream to the window instead.
@@ -246,8 +254,8 @@ microphone.
 
 Troubleshooting
 
-Run “Troubleshoot Web Surfer Ultra.bat” for local checks of the bundled browser files,
-the startup settings, tabs, controls, image colors, resizing, video playback,
+Run “Troubleshoot Web Surfer.bat” for local checks of the bundled browser files,
+the startup settings, tabs, controls, touch, image colors, resizing, video playback,
 audio, the clipboard, file and folder uploads, downloads and reconnecting. These use local test pages, a generated tone and a recorded WebM
 clip. The optional online test uses a fresh session. It types into Google,
 loads YouTube and checks whether the time counter on a public video advances.
@@ -264,7 +272,7 @@ Extract the entire ZIP into a new folder. If Windows security software
 blocks a file, check its report and verify the source. The app has no
 fallback that uses an installed browser.
 
-Some antivirus programs flag “Start Web Surfer Ultra.bat” by mistake because it
+Some antivirus programs flag “Start Web Surfer.bat” by mistake because it
 is an unsigned script. It contains no malicious code. It is plain text, so
 you can right-click it and choose Edit to read it. If your antivirus blocks
 it, add the Web Surfer folder to its exceptions list. Or start the app

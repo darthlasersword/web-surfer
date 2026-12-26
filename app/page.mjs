@@ -5,18 +5,96 @@
 // host socket, authentication material or the contents of other tabs.
 export function observePage(name,touch){
   const post=data=>globalThis[name](JSON.stringify(data))
-  let lastCursor,lastEditable
+  let lastCursor
   function report(e){
     const el=e.composedPath()[0]
     if(!(el instanceof Element))return
     const cursor=getComputedStyle(el).cursor
-    const editable=el.matches('textarea,input:not([type=button],[type=checkbox],[type=radio],[type=range],[type=submit],[type=file],[type=color])')||el.isContentEditable
-    if(lastCursor!==cursor||lastEditable!==editable){
-      lastCursor=cursor;lastEditable=editable
-      post({type:'cursor',cursor,editable})
-    }
+    if(lastCursor!==cursor){lastCursor=cursor;post({type:'cursor',cursor})}
   }
-  for(const ev of ['focusin','focusout','pointerover','pointerdown'])addEventListener(ev,report,true)
+  for(const ev of ['pointerover','pointerdown'])addEventListener(ev,report,true)
+
+  // Tells the viewer when there is something to type into, so a phone can bring up its keyboard.
+  const typed=el=>el instanceof Element&&!el.matches(':disabled,:read-only,[inputmode=none]')&&
+    (el instanceof HTMLTextAreaElement||el instanceof HTMLInputElement&&/^(text|search|url|email|tel|number|password)$/.test(el.type)||el.isContentEditable)
+  function focused(){
+    let el=document.activeElement
+    while(el?.shadowRoot?.activeElement)el=el.shadowRoot.activeElement
+    return el
+  }
+  let editing=false,settle
+  function edit(tapped){
+    const el=focused(),on=typed(el)
+    if(on===editing&&!tapped)return
+    editing=on
+    post({type:'editing',on,tapped:on&&!!tapped,mode:on?el.inputMode||{email:'email',tel:'tel',number:'decimal',url:'url',search:'search'}[el.type]||'':''})
+  }
+  let tappedAt=-Infinity
+  for(const ev of ['focusin','focusout'])addEventListener(ev,()=>{
+    // Going from one field to the next passes through neither.
+    clearTimeout(settle)
+    settle=setTimeout(()=>{edit(performance.now()-tappedAt<700);fields()},ev==='focusin'?0:60)
+  },true)
+  addEventListener('pointerup',e=>{if(e.isTrusted)tappedAt=performance.now()},true)
+  addEventListener('click',e=>{if(e.isTrusted&&typed(focused())&&e.composedPath().includes(focused()))edit(true)},true)
+
+  // Phones only open the keyboard during the tap itself, before the page can answer. So the
+  // viewer is told in advance where the fields are.
+  let sentFields='[]'
+  function fields(){
+    if(!touch||window!==top||document.hidden)return
+    const boxes=[],v=visualViewport
+    for(const el of document.querySelectorAll('input,textarea,[contenteditable]')){
+      if(boxes.length>=40)break
+      const r=el.getBoundingClientRect()
+      if(r.width<8||r.height<8||r.bottom<0||r.top>innerHeight||r.right<0||r.left>innerWidth||!typed(el))continue
+      const top=document.elementFromPoint(Math.min(innerWidth-1,Math.max(0,r.left+r.width/2)),Math.min(innerHeight-1,Math.max(0,r.top+r.height/2)))
+      if(!top||!(el.contains(top)||top.contains(el)||top.shadowRoot?.contains(el)))continue
+      boxes.push([(r.left-v.offsetLeft)/v.width,(r.top-v.offsetTop)/v.height,r.width/v.width,r.height/v.height].map(n=>Math.round(n*1000)/1000))
+    }
+    const text=JSON.stringify(boxes)
+    if(text===sentFields)return
+    sentFields=text
+    post({type:'fields',boxes})
+  }
+  if(touch&&window===top){
+    addEventListener('scrollend',fields,true)
+    visualViewport.addEventListener('scrollend',fields);visualViewport.addEventListener('resize',fields)
+    setInterval(fields,700)
+  }
+  // Chromium places fingers and clicks by a page's zoom, so the host has to know it.
+  if(window===top){
+    let zoomed=0
+    const scale=()=>{if(visualViewport.scale!==zoomed)post({type:'scale',value:zoomed=visualViewport.scale})}
+    visualViewport.addEventListener('resize',scale);addEventListener('pageshow',scale);scale()
+    // What was in view when the second finger came down, or else what is now.
+    globalThis.surfView=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      const v=visualViewport,r=document.documentElement.getBoundingClientRect()
+      done({scale:v.scale,left:v.pageLeft,top:v.pageTop,...begun,early:!!begun,w:v.width*v.scale,h:v.height*v.scale,rootX:r.left+scrollX,rootY:r.top+scrollY,
+        endX:Math.max(innerWidth,document.scrollingElement?.scrollWidth||0),endY:Math.max(innerHeight,document.scrollingElement?.scrollHeight||0)})
+    })))
+  }
+  // Two fingers belong to the page until the browser takes them for itself, which is what
+  // cancelled pointers mean. If the page allows zooming there, the host does the rest.
+  let taken=false,fingers=[],begun=null
+  const zooms=el=>{
+    for(let n=el;n instanceof Element;n=n.parentElement??n.getRootNode().host)if(!/auto|manipulation|pinch-zoom/.test(getComputedStyle(n).touchAction))return false
+    return true
+  }
+  const pinch=()=>{if(taken&&fingers.length>1&&fingers.every(f=>zooms(f.target)))post({type:'pinch'})}
+  addEventListener('pointercancel',e=>{if(e.isTrusted&&e.pointerType==='touch'&&!taken){taken=true;pinch()}},true)
+  addEventListener('touchstart',e=>{if(!e.isTrusted)return;
+    fingers=[...e.touches]
+    const v=visualViewport
+    if(fingers.length<2){taken=false;begun=null}
+    else begun??={scale:v.scale,left:v.pageLeft,top:v.pageTop}
+    pinch()
+  },{capture:true,passive:true})
+  addEventListener('touchend',e=>{if(!e.isTrusted)return;fingers=[...e.touches];if(fingers.length<2)begun=null},{capture:true,passive:true})
+  // Whether the page keeps a finger to itself.
+  let kept=false
+  addEventListener('touchstart',e=>{kept=false;setTimeout(()=>{kept=e.defaultPrevented})},{capture:true,passive:true})
+
   const linkAt=e=>e.composedPath().find(el=>el instanceof HTMLAnchorElement&&el.href)
   function openLink(e){
     if(!e.isTrusted||!(e.button===1||e.button===0&&(e.ctrlKey||e.metaKey)))return
@@ -36,8 +114,8 @@ export function observePage(name,touch){
   const dated=el=>el instanceof HTMLInputElement&&/^(date|time|month|week|datetime-local|color)$/.test(el.type)&&!el.disabled&&!el.readOnly
   function offer(el){
     picking=el
-    const r=el.getBoundingClientRect()
-    const box=window===top?{x:r.left/innerWidth,y:r.top/innerHeight,w:r.width/innerWidth,h:r.height/innerHeight}:null
+    const r=el.getBoundingClientRect(),v=visualViewport
+    const box=window===top?{x:(r.left-v.offsetLeft)/v.width,y:(r.top-v.offsetTop)/v.height,w:r.width/v.width,h:r.height/v.height}:null
     if(!listed(el))return post({type:'pick',kind:el.type,value:el.value,min:el.min,max:el.max,step:el.step,box})
     const options=[...el.options].slice(0,3000).map(o=>{
       const group=o.parentElement instanceof HTMLOptGroupElement?o.parentElement:null
@@ -115,6 +193,63 @@ export function observePage(name,touch){
     setTimeout(()=>post({type:'dragover',ok:e.defaultPrevented||el instanceof HTMLInputElement&&el.type==='file'}))
   },true)
   if(window!==top)return
+
+  // A finger held still. Says what is under it, and selects a word if that is text.
+  let word
+  const at=(x,y)=>[visualViewport.offsetLeft+x*visualViewport.width,visualViewport.offsetTop+y*visualViewport.height]
+  function under(x,y){
+    let el=document.elementFromPoint(x,y)
+    for(let next;el?.shadowRoot&&(next=el.shadowRoot.elementFromPoint(x,y))&&next!==el;)el=next
+    return el
+  }
+  function letter(x,y,near){
+    const spot=document.caretPositionFromPoint(x,y),node=spot?.offsetNode
+    if(!(node instanceof Text)||getComputedStyle(node.parentElement).userSelect==='none')return
+    if(near){
+      const range=new Range()
+      range.setStart(node,Math.max(0,spot.offset-1));range.setEnd(node,Math.min(node.length,spot.offset+1))
+      if(![...range.getClientRects()].some(r=>x>r.left-14&&x<r.right+14&&y>r.top-8&&y<r.bottom+8))return
+    }
+    return {node,offset:spot.offset}
+  }
+  globalThis.surfHold=(nx,ny)=>{
+    const [x,y]=at(nx,ny)
+    if(kept)return null
+    let el=under(x,y)
+    for(let n=el;n instanceof Element;n=n.parentElement)if(getComputedStyle(n).touchAction==='none')return null
+    // The nearest link or picture counts, as it does for a tap.
+    const target='a[href],img,video,button,input,textarea,select,iframe,[contenteditable]'
+    if(!el?.closest(target))for(const [dx,dy] of [[0,-10],[0,10],[-10,0],[10,0]]){
+      const near=under(x+dx,y+dy)?.closest('a[href]')
+      if(near)return {menu:true,x:nx+dx/visualViewport.width,y:ny+dy/visualViewport.height}
+    }
+    const spot=el?.closest(target)?null:letter(x,y,true)
+    if(!spot)return {menu:true}
+    const {segment,index}=new Intl.Segmenter(undefined,{granularity:'word'}).segment(spot.node.data).containing(Math.min(spot.offset,spot.node.length-1))||{}
+    if(!segment?.trim())return {menu:true}
+    word=new Range()
+    word.setStart(spot.node,index);word.setEnd(spot.node,index+segment.length)
+    getSelection().setBaseAndExtent(spot.node,index,spot.node,index+segment.length)
+    return {text:true}
+  }
+  globalThis.surfExtend=(nx,ny)=>{
+    const spot=letter(...at(nx,ny))
+    if(!spot||!word?.startContainer.isConnected)return
+    const back=word.comparePoint(spot.node,spot.offset)<0
+    getSelection().setBaseAndExtent(back?word.endContainer:word.startContainer,back?word.endOffset:word.startOffset,
+      ...(word.isPointInRange(spot.node,spot.offset)?[word.endContainer,word.endOffset]:[spot.node,spot.offset]))
+  }
+  globalThis.surfChosen=()=>{
+    const text=String(getSelection()).trim()
+    post({type:'context',image:false,src:'',selection:!!text,text:text.slice(0,200),link:'',editable:false})
+  }
+  globalThis.surfReveal=()=>{
+    const el=focused()
+    if(!typed(el))return
+    const range=el.isContentEditable&&getSelection().rangeCount?getSelection().getRangeAt(0):null
+    const box=el.getBoundingClientRect(),r=range?.getClientRects()[0]||box
+    if(r.top<0||r.bottom>innerHeight-8)(range?.startContainer instanceof Element?range.startContainer:range?.startContainer.parentElement||el).scrollIntoView({block:box.height>innerHeight*.8?'nearest':'center'})
+  }
 
   // Find in page. Highlights are painted by the browser, so the page's own
   // elements are never changed.

@@ -1,6 +1,16 @@
 const mac=/Mac|iPhone|iPad/.test(globalThis.navigator?.platform||'')
-// `hotkey` gets first look at each key. `zoom` receives pinches and Ctrl+wheel.
-export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>false,zoom=()=>{}}={}) {
+// The hidden text box always holds these, so a phone's Backspace has something to delete.
+const PAD=' '.repeat(12)
+// What turns one text into another at its end: characters to delete, then text to add.
+export function difference(from,to){
+  let same=0
+  while(same<from.length&&same<to.length&&from[same]===to[same])same++
+  if(same&&/[\ud800-\udbff]/.test(from[same-1]))same--
+  return {remove:[...from.slice(same)].length,add:to.slice(same)}
+}
+// `hotkey` gets first look at each key. `zoom` receives steps of Ctrl+wheel. `tapped`
+// hears about a tap while the browser still treats it as one, and may open the keyboard.
+export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>false,zoom=()=>{},tapped=()=>{}}={}) {
   // Typing waits for a paste that is still uploading, so the order stays right.
   let queue=[],draining=false,at={x:0,y:0},hold
   function type(job){if(job?.down!==false&&job?.type!=='release')player.hurry?.();queue.push(job);if(!draining)drain()}
@@ -14,28 +24,38 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
     draining=false
   }
   let lastClick=0,clicks=0,lastX=0,lastY=0
-  let touch,move,frame,wheel,drag,flung=-Infinity,glide,glideFrame,pinch=0,notches=0
+  let move,frame,wheel,glide,glideFrame,notches=0
+  // Fingers by pointer ID, each with the small number the host knows it by.
   const fingers=new Map()
-  const spread=()=>{const [a,b]=fingers.values();return Math.max(20,Math.hypot(a.x-b.x,a.y-b.y))}
+  let first,moved=false,dragged=false,sentAt=0
   const mod=e=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0)
   function point(e,r=canvas.getBoundingClientRect()){
     return {x:r.width?(e.clientX-r.left)/r.width:0,y:r.height?(e.clientY-r.top)/r.height:0,mod:mod(e)}
   }
-  function emit(action,p,extra={}){if(action!=='move')player.hurry?.();send({type:'pointer',action,...p,...extra})}
+  // Someone is waiting to see what this does, so pictures are shown as soon as they arrive.
+  // After a swipe the page keeps gliding, which is still their doing.
+  function emit(action,p,extra={},urgent=400){if(urgent)player.hurry?.(urgent);send({type:'pointer',action,...p,...extra})}
   function flush(){
     if(frame){cancelAnimationFrame(frame);frame=null}
-    if(move||wheel||drag){
+    if(dragged)touch('move',performance.now())
+    if(move||wheel){
       const r=canvas.getBoundingClientRect()
-      if(drag)finger('move',drag,r)
-      if(move)emit('move',{x:r.width?(move.x-r.left)/r.width:0,y:r.height?(move.y-r.top)/r.height:0,mod:move.mod},{buttons:move.buttons})
-      if(wheel){
-        const p=wheel.raw?{x:r.width?(wheel.x-r.left)/r.width:0,y:r.height?(wheel.y-r.top)/r.height:0,mod:wheel.mod}:{x:wheel.x,y:wheel.y,mod:wheel.mod}
-        emit('wheel',p,{dx:wheel.dx,dy:wheel.dy})
-      }
+      if(move)emit('move',point(move,r),{buttons:move.buttons},move.buttons?400:0)
+      if(wheel)emit('wheel',wheel.raw?point(wheel,r):wheel,{dx:wheel.dx,dy:wheel.dy},700)
     }
-    move=wheel=drag=null
+    move=wheel=null
   }
-  function finger(phase,e,r){emit('touch',point(e,r),{phase,t:e.timeStamp,now:performance.now()})}
+  // Sends every finger on the screen, so the page sees what a real touch screen would.
+  function touch(phase,now=performance.now()){
+    const r=canvas.getBoundingClientRect(),points=[]
+    let t=0
+    for(const f of fingers.values()){
+      const {x,y}=point(f,r)
+      points.push([f.id,x,y,f.radius]);t=Math.max(t,f.t)
+    }
+    dragged=false;sentAt=now
+    emit('touch',{points},{phase,t:t||now,now},phase==='end'&&moved?1600:500)
+  }
   function schedule(){
     if(!frame)frame=requestAnimationFrame(flush)
   }
@@ -67,106 +87,119 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
     else glideFrame=requestAnimationFrame(step)
   }
   function stopGlide(){glide=null;cancelAnimationFrame(glideFrame);glideFrame=0}
+  function finger(e,f=fingers.get(e.pointerId)){
+    return Object.assign(f,{clientX:e.clientX,clientY:e.clientY,t:e.timeStamp,radius:Math.max(e.width||0,e.height||0)/2})
+  }
   canvas.onpointerdown=e=>{
     e.preventDefault()
     stopGlide()
     player.unlock()
-    if(e.pointerType==='touch'){
-      fingers.set(e.pointerId,{x:e.clientX,y:e.clientY})
-      if(fingers.size===2){
-        clearTimeout(hold)
-        if(touch?.down){drag=null;finger('cancel',e)}
-        touch=null
-        pinch=spread();zoom('start')
-      }
-      if(!e.isPrimary)return
-    }
     canvas.setPointerCapture(e.pointerId)
+    at={x:e.clientX,y:e.clientY}
+    if(e.pointerType==='touch'){
+      if(e.isPrimary)fingers.clear()
+      const used=new Set([...fingers.values()].map(f=>f.id))
+      let id=0
+      while(used.has(id))id++
+      fingers.set(e.pointerId,finger(e,{id}))
+      clearTimeout(hold)
+      if(fingers.size===1){
+        first={x:e.clientX,y:e.clientY};moved=false
+        // The host decides what holding does here: select text, open a menu or nothing.
+        hold=setTimeout(()=>{
+          moved=true
+          emit('hold',point({clientX:first.x,clientY:first.y}))
+        },480)
+      }else moved=true
+      touch('start')
+      settle()
+      return
+    }
+    if(!e.isPrimary)return
     if(document.activeElement!==keys)canvas.focus({preventScroll:true})
     count(e)
-    at={x:e.clientX,y:e.clientY}
-    const p=point(e)
-    if(e.pointerType==='touch'){
-      // A page still gliding stops under the finger. That touch isn't a tap.
-      const caught=e.timeStamp-flung<1200
-      const start={clientX:e.clientX,clientY:e.clientY,timeStamp:e.timeStamp}
-      touch={p,x:e.clientX,y:e.clientY,start,caught,down:e.timeStamp-flung<4000}
-      if(touch.down)finger('start',start)
-      flung=-Infinity
-      // Holding a finger still is a right-click.
-      clearTimeout(hold)
-      hold=setTimeout(()=>{
-        if(!touch||touch.scrolling||touch.caught)return
-        if(touch.down)finger('cancel',{...touch.start,timeStamp:performance.now()})
-        touch=null
-        emit('move',p)
-        emit('down',p,{button:2,buttons:2,count:1})
-        emit('up',p,{button:2,buttons:0,count:1})
-      },450)
-      return
-    }
     flush()
-    emit('down',p,{button:e.button,buttons:e.buttons,count:clicks})
+    settle()
+    emit('down',point(e),{button:e.button,buttons:e.buttons,count:clicks})
   }
-  canvas.onpointermove=e=>{
-    if(fingers.has(e.pointerId)){
-      fingers.set(e.pointerId,{x:e.clientX,y:e.clientY})
-      if(pinch){if(fingers.size===2)zoom('to',spread()/pinch);return}
-    }
-    if(!e.isPrimary)return
+  const follow=e=>{
     if(e.pointerType==='touch'){
-      if(!touch)return
-      if(!touch.scrolling&&Math.hypot(touch.x-e.clientX,touch.y-e.clientY)>5){
-        touch.scrolling=true
+      const f=fingers.get(e.pointerId)
+      if(!f||e.clientX===f.clientX&&e.clientY===f.clientY)return
+      finger(e)
+      // A thumb rolls a little as it taps. Only a real movement is a drag.
+      if(!moved){
+        if(Math.hypot(e.clientX-first.x,e.clientY-first.y)<=8)return
+        moved=true
         clearTimeout(hold)
-        if(!touch.down)finger('start',touch.start)
-        touch.down=true
       }
-      if(touch.scrolling){drag={clientX:e.clientX,clientY:e.clientY,timeStamp:e.timeStamp};schedule()}
+      dragged=true
+      // Most browsers report once per screen refresh. Send that at once.
+      if(performance.now()-sentAt>=7)touch('move')
+      else schedule()
       return
     }
-    move={x:e.clientX,y:e.clientY,mod:mod(e),buttons:e.buttons};schedule()
+    if(!e.isPrimary)return
+    move={clientX:e.clientX,clientY:e.clientY,altKey:e.altKey,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey,buttons:e.buttons}
+    // A drag is watched as closely as a finger. Hovering can wait for the next refresh.
+    if(e.buttons&&performance.now()-sentAt>=7){sentAt=performance.now();flush()}
+    else schedule()
   }
+  canvas.onpointermove=follow
+  // Browsers hold ordinary moves back until the next screen refresh. Where there are raw
+  // ones, they save that wait.
+  canvas.addEventListener('pointerrawupdate',e=>{if(e.pointerType==='touch'||e.buttons)follow(e)})
+  let tap=null
   function release(e){
-    fingers.delete(e.pointerId)
-    if(pinch){
-      if(!fingers.size){pinch=0;zoom('end')}
-      touch=null;return
+    if(e.pointerType==='touch'){
+      if(!fingers.has(e.pointerId))return
+      clearTimeout(hold)
+      const up=e.type==='pointerup'
+      const f=fingers.get(e.pointerId)
+      // Each point keeps its own time. Dated at the release, or sent twice, the last one
+      // would make a flick look slower than it was.
+      if(dragged)touch('move')
+      if(moved&&up&&(e.clientX!==f.clientX||e.clientY!==f.clientY)){finger(e);touch('move')}
+      if(up&&!moved)tap=point({clientX:first.x,clientY:first.y})
+      fingers.delete(e.pointerId)
+      if(!up)fingers.clear()
+      const now=performance.now()
+      dragged=false;sentAt=now
+      if(fingers.size)touch('end')
+      else emit('touch',{points:[]},{phase:up?'end':'cancel',t:e.timeStamp,now},moved?1600:500)
+      return
     }
     if(!e.isPrimary)return
-    clearTimeout(hold)
     flush()
-    if(e.pointerType==='touch'){
-      if(touch?.scrolling){
-        finger(e.type==='pointerup'?'end':'cancel',e)
-        flung=e.timeStamp
-      }else if(touch?.down)finger('cancel',e)
-      if(touch&&!touch.scrolling&&!touch.caught&&e.type==='pointerup'){
-        emit('move',touch.p)
-        emit('down',touch.p,{button:0,buttons:1,count:clicks})
-        emit('up',touch.p,{button:0,buttons:0,count:clicks})
-      }
-      touch=null
-    }else emit('up',point(e),{button:e.button,buttons:e.buttons,count:clicks})
+    emit('up',point(e),{button:e.button,buttons:e.buttons,count:clicks})
   }
   canvas.onpointerup=canvas.onpointercancel=release
+  // Stops the phone's own magnifier, zoom and copies of each touch as mouse events.
+  canvas.addEventListener('touchstart',e=>e.preventDefault(),{passive:false})
+  // Of all the events in a tap, this is the one every phone lets open the keyboard.
+  canvas.addEventListener('touchend',e=>{
+    e.preventDefault()
+    if(tap)tapped(tap)
+    tap=null
+  },{passive:false})
   canvas.addEventListener('wheel',e=>{
     e.preventDefault()
     const mul=e.deltaMode===1?18:e.deltaMode===2?canvas.clientHeight:1
-    const p={x:e.clientX,y:e.clientY,mod:mod(e)},dx=e.deltaX*mul,dy=e.deltaY*mul
+    const p={clientX:e.clientX,clientY:e.clientY,altKey:e.altKey,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey},dx=e.deltaX*mul,dy=e.deltaY*mul
     if(e.ctrlKey){
       // A trackpad pinch arrives as many small steps, a wheel as large ones.
       notches+=Math.max(-50,Math.min(50,dy))
       if(Math.abs(notches)>=50){zoom('step',notches<0?1:-1);notches=0}
       return
     }
-    if(Math.max(Math.abs(dx),Math.abs(dy))>=40)ease(p,dx,dy,.24,true)
+    if(Math.max(Math.abs(dx),Math.abs(dy))>=40)ease(p,dx,dy,.42,true)
     else scroll(p,dx,dy,true)
   },{passive:false})
   canvas.oncontextmenu=e=>e.preventDefault()
   function key(e){
     if(e.isComposing||e.key==='Process'||e.key==='Unidentified'||e.key==='Dead')return
-    if(e.target===keys&&e.key.length===1&&!e.ctrlKey&&!e.metaKey)return
+    // The text box takes these itself, together with what a phone's keyboard makes of them.
+    if(e.target===keys&&(e.key.length===1||e.key==='Backspace')&&!e.ctrlKey&&!e.metaKey&&!e.altKey)return
     const down=e.type==='keydown'
     if(down&&hotkey(e)){e.preventDefault();return}
     // AltGr reaches Windows as Ctrl+Alt. Let go of those, then send the character it made.
@@ -185,6 +218,7 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
     // These become a paste event with this device's clipboard.
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v'||e.shiftKey&&e.key==='Insert')return
     e.preventDefault()
+    if(e.target===keys&&down)settle()
     if(e.key.length===1&&e.key.charCodeAt(0)>126){
       if(down)type({type:'text',text:e.key})
       return
@@ -201,14 +235,27 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
       const content=transfer.fromEvent(e.clipboardData)
       type(()=>transfer.paste(content))
     }
-    el.oncompositionend=e=>{if(e.data)type({type:'text',text:e.data});keys.value=''}
   }
-  keys.onbeforeinput=e=>{
-    if(e.isComposing)return
-    e.preventDefault()
-    const k={deleteContentBackward:'Backspace',deleteContentForward:'Delete',insertLineBreak:'Enter',insertParagraph:'Enter'}[e.inputType]
-    if(k){type({type:'key',key:k,down:true});type({type:'key',key:k,down:false})}
-    else if(e.data&&e.inputType!=='insertFromPaste')type({type:'text',text:e.data})
+  const press=key=>{type({type:'key',key,down:true});type({type:'key',key,down:false})}
+  // Phone keyboards rewrite words as they go: suggestions, corrections, swiping, dictation.
+  // Passing on what changed in the box covers all of them, letter by letter.
+  let written=PAD
+  function settle(){
+    if(keys.value!==PAD)keys.value=PAD
+    written=PAD
+    if(document.activeElement===keys)keys.setSelectionRange(PAD.length,PAD.length)
+  }
+  keys.addEventListener('focus',settle)
+  keys.oninput=e=>{
+    const now=keys.value,{remove,add}=difference(written,now)
+    written=now
+    for(let i=0;i<remove;i++)press('Backspace')
+    add.split('\n').forEach((text,i)=>{
+      if(i)press('Enter')
+      if(text)type({type:'text',text})
+    })
+    // Start afresh between words, before the padding or the memory of old text runs out.
+    if(!e.isComposing&&(add.includes('\n')||now.length>400||now.length<4))settle()
   }
   window.addEventListener('blur',()=>type({type:'release'}))
   return {
@@ -217,9 +264,9 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
     paste(){type(async()=>transfer.paste(await transfer.fromButton()))},
     reset(){
       queue=[];clearTimeout(hold)
-      fingers.clear();pinch=0
+      fingers.clear();moved=dragged=false;tap=null
       cancelAnimationFrame(frame);stopGlide()
-      touch=move=wheel=drag=frame=null;flung=-Infinity
+      move=wheel=frame=null
       lastClick=clicks=0
     }
   }

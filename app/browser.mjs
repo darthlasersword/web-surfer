@@ -13,6 +13,7 @@ import {Downloads} from './downloads.mjs'
 import {observePage,patchPage} from './page.mjs'
 import {address,size,layout,youtubeId,youtubeHost} from './public/navigation.mjs'
 import {Display,profiles} from './display.mjs'
+import {Pace} from './pace.mjs'
 
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,Number(v)||0))
 const quiet=()=>{}
@@ -45,6 +46,7 @@ export class BrowserSession {
   constructor(ws){
     this.ws=ws
     this.videoWs=null
+    this.pace=new Pace()
     this.tabs=new Map()
     this.popupId=0x80000000
     this.queue=Promise.resolve()
@@ -68,11 +70,16 @@ export class BrowserSession {
     if(this.closed)return ws.close()
     if(this.videoWs&&this.videoWs!==ws){try{this.videoWs.close(1000,'Replaced')}catch{}}
     this.videoWs=ws
+    this.pace.reset()
     this.active?.syncVideoTap(true)
     this.active?.display.flush()
   }
   detachVideo(ws){
-    if(this.videoWs===ws)this.videoWs=null
+    if(this.videoWs!==ws)return
+    // Pictures that were on their way are lost, and later ones need them. Start over on the main lane.
+    this.videoWs=null
+    this.pace.reset()
+    this.active?.syncVideoTap(true)
   }
   // What the viewer decides. Sent again whenever it reconnects.
   configure(init){
@@ -80,6 +87,7 @@ export class BrowserSession {
     this.clientSize={w:init.w,h:init.h}
     this.hd=init.hd!==false
     this.target=this.profile.max>1920?1440:1080
+    this.pace.limit(this.profile.bitrate||9_500_000)
     this.block=init.block!==false
     this.theme=init.theme==='light'?'light':'dark'
     this.darken=!!init.darken
@@ -185,7 +193,7 @@ export class BrowserSession {
   attach(ws,init){
     this.ws=ws
     return this.enqueue(async()=>{
-      const {theme,darken}=this
+      const {theme,darken,touch}=this
       this.configure(init)
       this.last=this.active?.id
       await this.active?.display.stop()
@@ -194,6 +202,7 @@ export class BrowserSession {
       await Promise.all([...this.tabs.values()].map(async tab=>{
         await tab.filter().catch(quiet)
         if(theme!==this.theme||darken!==this.darken)await tab.paint().catch(quiet)
+        if(touch!==this.touch)await Promise.all([...tab.sessions.values()].map(s=>tab.feel(s.cdp).catch(quiet)))
       }))
       this.welcome(true)
       for(const tab of this.tabs.values())tab.askAgain()
@@ -282,7 +291,13 @@ export class BrowserSession {
     if(!m||this.closed||!this.ctx)return
     // A page waiting for this answer may be holding up everything behind it.
     if(m.type==='answer'){this.tabs.get(m.tab)?.answer(m);return}
-    if(m.type==='ack'){this.tabs.get(m.tab)?.display.ack(m.serial);return}
+    if(m.type==='ack'){
+      const tab=this.tabs.get(m.tab)
+      if(m.kind==='H')tab?.confirmed(m.serial)
+      else if(m.kind==='S')tab?.display?.ackStill(m.serial)
+      else tab?.display?.ack(m.serial)
+      return
+    }
     if(m.type==='keyframe'){this.tabs.get(m.tab)?.syncVideoTap(true);return}
     if(!this.pending&&m.type==='pointer'&&this.active&&m.tab===this.active.id&&!this.active.direct){
       this.active.input(m);return
@@ -340,6 +355,7 @@ export class BrowserSession {
         if(typeof m.value!=='string'||!Object.hasOwn(profiles,m.value))return
         this.profile=profiles[m.value]
         this.target=this.profile.max>1920?1440:1080
+        this.pace.limit(this.profile.bitrate||9_500_000)
       }else{
         this.clientSize={w:m.w,h:m.h}
         if(typeof m.hd==='boolean'&&m.hd!==this.hd){this.hd=m.hd;this.target=this.profile.max>1920?1440:1080}
@@ -348,6 +364,8 @@ export class BrowserSession {
       const tab=this.active
       if(!tab)return
       await tab.resize()
+      // A phone's keyboard takes half the screen. Keep the field being typed in above it.
+      if(this.touch&&tab.editing)tab.run('surfReveal').catch(quiet)
       tab.syncVideoTap(true)
       if((m.type==='quality'||tab.display.running&&!tab.display.png)&&tab.lastURL&&!tab.direct)await tab.display.start()
       else tab.display.refresh()
@@ -458,13 +476,13 @@ class BrowserTab {
     this.loading=false
     this.title=''
     this.favicon=''
+    this.scale=1
     this.zoom=1
     this.sessions=new Map()
     this.audioSeq=0
     this.videoSeq=0
     this.lastAudioAt=0
     this.lastWebcodecsAt=0
-    this.videoBackpressure=false
     this.monoOffset=performance.now()-Date.now()
   }
   get foreground(){return this.owner.active===this&&!this.closed&&!this.owner.closed}
@@ -516,6 +534,7 @@ class BrowserTab {
       buf.write(data,13,len,'base64')
     }
     sock.send(buf)
+    return true
   }
   snapshot(){return {id:this.id,url:this.lastURL,title:this.title,icon:this.favicon,loading:this.loading,zoom:this.zoom}}
   // Applies ad blocking to this tab and the frames other sites have in it.
@@ -544,10 +563,11 @@ class BrowserTab {
   }
   async setZoom(value){
     this.zoom=clamp(value,.25,5)||1
+    await this.cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:1}).catch(quiet)
     await this.resize()
     this.display.refresh()
   }
-  // Sound & WebCodecs 60 fps tab video. Only the tab in view streams.
+  // Sound and 60 fps video. Only the tab in view streams.
   listen(){
     this.tap?.use(this.foreground&&!this.direct&&!this.owner.hidden&&!this.owner.muted)
     this.syncVideoTap(false)
@@ -557,24 +577,50 @@ class BrowserTab {
     const on=this.owner.videoCodec==='h264'&&!this.owner.profile?.png&&this.foreground&&!this.direct&&!this.owner.hidden&&!!this.lastURL
     if(!on){
       this.lastWebcodecsAt=0
-      this.videoBackpressure=false
       this.tap.setVideo({on:false})
       return
     }
-    const level=this.display?this.display.level():1080
-    const f=this.display?this.display.frame(level):(this.owner.viewport||{width:1920,height:1080})
+    const {pace}=this.owner
+    const f=this.display?this.display.frame(this.owner.hd?pace.level:1080):(this.owner.viewport||{width:1920,height:1080})
     const {profile}=this.owner
-    const scale=Math.min(1,(f.width*f.height)/(1920*1080))
-    const bitrate=Math.max(1_800_000,Math.round((profile.bitrate||9_500_000)*Math.max(0.35,scale)))
+    // A new full picture makes everything before it irrelevant.
+    if(key){pace.reset();this.tap.hold(false)}
     this.tap.setVideo({
       on:true,
       maxW:f.width,
       maxH:f.height,
       fps:profile.fps||60,
-      bitrate,
-      paused:this.videoBackpressure,
+      bitrate:Math.round(Math.max(pace.rate,500_000)),
+      quality:Math.min(.94,(profile.jpeg||92)/100+.06),
       key:!!key
     })
+    this.wake()
+  }
+  // Capturing a page that has already come to rest gives no picture until it paints again.
+  // Taking a screenshot makes it do that.
+  wake(tries=0){
+    clearTimeout(this.waking)
+    if(this.webcodecsStreaming)return
+    this.waking=setTimeout(()=>{
+      if(this.closed||!this.foreground||this.direct||this.owner.hidden||!this.tap?.hasVideo||this.webcodecsStreaming)return
+      this.cdp.send('Page.captureScreenshot',{format:'jpeg',quality:1,fromSurface:true,captureBeyondViewport:false}).catch(quiet)
+      if(tries<8)this.wake(tries+1)
+    },150+tries*200)
+  }
+  // The viewer has a video picture. Lets the encoder go on if it was waiting.
+  confirmed(serial){
+    const now=performance.now(),{pace}=this.owner
+    pace.ack(serial,now)
+    this.steer(now)
+  }
+  steer(now){
+    if(!this.tap?.hasVideo)return
+    const {pace}=this.owner,full=pace.full(now)
+    this.tap.hold(full)
+    clearTimeout(this.unstick)
+    // An answer that never comes must not leave the picture frozen.
+    if(full)this.unstick=setTimeout(()=>this.steer(performance.now()),1000)
+    if(pace.adapt(now,full,this.owner.hd))this.syncVideoTap(false)
   }
   async hear(ready){
     if(this.hearing||this.tap||this.closed)return
@@ -595,21 +641,15 @@ class BrowserTab {
       tap.onvideo=(wall,body)=>{
         this.lastWebcodecsAt=performance.now()
         if(this.display?.screencasting)this.display.pauseScreencast()
-        const sock=this.owner.videoWs?.readyState===1?this.owner.videoWs:this.owner.ws
-        const maxBuf=this.owner.videoWs?.readyState===1?8388608:786432
-        const congested=sock.bufferedAmount>maxBuf
-        if(congested!==this.videoBackpressure){
-          this.videoBackpressure=congested
-          this.syncVideoTap(false)
-        }
-        // Never drop an already-encoded H.264/VP9 delta packet on TCP; pause input upstream instead!
+        this.display.sharp=null
+        const now=this.lastWebcodecsAt,data=Buffer.from(body,'base64')
         this.videoSeq=(this.videoSeq+1)>>>0
-        this.packet('H',body,this.videoSeq,this.hostStamp(wall))
+        if(!this.packet('H',data,this.videoSeq,this.hostStamp(wall)))return
+        this.owner.pace.sent(this.videoSeq,data.length,now)
+        this.steer(now)
       }
-      tap.onstill=()=>{
-        if(this.foreground&&!this.direct&&!this.owner.hidden&&this.lastURL){
-          this.display?.sharpen()
-        }
+      tap.onstill=(wall,body)=>{
+        if(this.webcodecsStreaming)this.display?.still(Buffer.from(body,'base64'),this.hostStamp(wall))
       }
       tap.onfallback=()=>{
         this.lastWebcodecsAt=0
@@ -627,7 +667,7 @@ class BrowserTab {
     return this.evaluate(this.cdp,this.context,name+'('+args.map(a=>JSON.stringify(a)).join(',')+')')
   }
   async evaluate(cdp,contextId,expression){
-    const {result,exceptionDetails}=await cdp.send('Runtime.evaluate',{expression,contextId,returnByValue:true})
+    const {result,exceptionDetails}=await cdp.send('Runtime.evaluate',{expression,contextId,returnByValue:true,awaitPromise:true})
     if(exceptionDetails)throw Error(exceptionDetails.text)
     return result.value
   }
@@ -643,12 +683,20 @@ class BrowserTab {
     })
     await Promise.all([cdp.send('Page.enable'),cdp.send('Runtime.enable')])
     await cdp.send('Runtime.addBinding',{name:binding,executionContextName:world})
+    await this.feel(cdp).catch(quiet)
     await cdp.send('Page.addScriptToEvaluateOnNewDocument',{
       worldName:world,runImmediately:true,
       source:'('+observePage.toString()+')('+JSON.stringify(binding)+','+this.owner.touch+')'
     })
     await this.filterSession(session,this.owner.blocks(this.lastURL)).catch(quiet)
     return session
+  }
+  // A page seen on a touch screen is told so. It then offers what a finger can use, and
+  // there is no thin scroll bar at the edge to hit by mistake.
+  async feel(cdp){
+    const {touch}=this.owner
+    await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:touch,maxTouchPoints:5})
+    await cdp.send('Emulation.setScrollbarsHidden',{hidden:touch})
   }
   async hookFrame(frame){
     if(this.closed||this.sessions.size>40||!/^https?:/.test(frame.url()))return
@@ -668,7 +716,16 @@ class BrowserTab {
     if(data.type==='dragover'){this.dropOK=!!data.ok;return}
     if(!this.foreground)return
     if(data.type==='cursor'){
-      this.send({type:'cursor',cursor:/^[a-z-]+$/.test(data.cursor)?data.cursor:'default',editable:!!data.editable})
+      this.send({type:'cursor',cursor:/^[a-z-]+$/.test(data.cursor)?data.cursor:'default'})
+    }else if(data.type==='editing'){
+      this.editing=!!data.on
+      this.send({type:'editing',on:this.editing,tapped:!!data.tapped,mode:/^[a-z]{3,8}$/.test(data.mode)?data.mode:''})
+    }else if(data.type==='scale'){
+      if(main)this.scale=clamp(data.value,.1,10)||1
+    }else if(data.type==='pinch'){
+      this.startPinch().catch(quiet)
+    }else if(data.type==='fields'){
+      if(main&&Array.isArray(data.boxes))this.send({type:'fields',boxes:data.boxes.slice(0,40)})
     }else if(data.type==='link'){
       const url=address(data.url,false)
       if(url)this.send({type:'link',url,focus:!!data.focus})
@@ -1034,54 +1091,168 @@ class BrowserTab {
     const value=typeof m.value==='number'?Math.trunc(m.value):String(m.value).slice(0,100)
     await this.evaluate(picking.cdp,picking.context,'surfPick('+JSON.stringify(value)+')')
   }
-  // A finger on the viewer is a finger on the page: Chromium then does the
-  // scrolling, momentum included, without waiting for the network.
-  touch(m){
-    const send=(type,extra)=>this.cdp.send('Input.dispatchTouchEvent',{type,touchPoints:[],...extra}).catch(quiet)
-    const spot=()=>[{x:clamp(m.x,0,1)*(this.owner.viewport.width-1),y:clamp(m.y,0,1)*(this.owner.viewport.height-1),id:1}]
-    if(m.phase==='start'){
-      if(this.touching)send('touchCancel')
-      this.display.scroll()
-      // The finger's own timing sets the speed, not when each message arrived.
-      this.touching={base:Date.now()-Math.max(clamp(m.now,0,1e12),clamp(m.t,0,1e12))-15,last:0,from:spot()[0]}
-    }
-    if(!this.touching)return
-    const time=this.touching.last=Math.max(this.touching.last,clamp(m.t,0,1e12))
-    const timestamp=(this.touching.base+time)/1000
-    if(m.phase==='start')this.touching.began=time
-    if(m.phase==='start')send('touchStart',{touchPoints:spot(),timestamp})
-    if(m.phase==='move'){
-      this.display.scroll()
-      const {from,began}=this.touching,[to]=spot()
-      this.touching.from=null
-      if(from){
-        // Chromium drops the movement that starts a scroll. Keep that part tiny,
-        // or a first message that comes late would lose most of the swipe.
-        const far=Math.hypot(to.x-from.x,to.y-from.y),near=7*this.owner.viewport.width/this.owner.clientSize.w
-        if(far>near)send('touchMove',{touchPoints:[{x:from.x+(to.x-from.x)*near/far,y:from.y+(to.y-from.y)*near/far,id:1}],timestamp:(this.touching.base+began+(time-began)*near/far)/1000})
+  // Where on the streamed picture a spot is. Input uses the picture's own pixels.
+  spot(x,y){
+    const {width,height}=this.owner.viewport
+    // Chromium multiplies what it is given by the page's zoom.
+    return {x:clamp(clamp(x,0,1)*width,0,width-1)/this.scale,y:clamp(clamp(y,0,1)*height,0,height-1)/this.scale}
+  }
+  dispatchTouch(type,points=[],timestamp){
+    const touchPoints=points.map(p=>({...p,x:p.x/this.scale,y:p.y/this.scale}))
+    return this.cdp.send('Input.dispatchTouchEvent',{type,touchPoints,timestamp}).catch(quiet)
+  }
+  // Zooming with two fingers. Chromium's own version forgets that the page is drawn larger
+  // than its layout, so it would zoom in on a spot far from the fingers. Its part is only to
+  // tell whether the page wants them. From then on the zoom and place are set outright.
+  async startPinch(){
+    const t=this.touching
+    if(!t||t.zoom||!(t.pair?.length>1))return
+    t.zoom={}
+    const now=t.pair,{first}=t
+    this.dispatchTouch('touchCancel')
+    const [view,{result}]=await Promise.all([within(this.run('surfView'),500),
+      this.cdp.send('Runtime.evaluate',{expression:'document.documentElement',contextId:this.context})])
+    if(this.touching&&this.touching!==t||!result.objectId)return
+    t.zoom={from:view.early&&first||now,view,root:result.objectId}
+    this.stepPinch(t)
+  }
+  async stepPinch(t){
+    const z=t.zoom
+    if(!z.view||z.busy)return
+    z.busy=true
+    try{
+      for(let done;done!==t.pair;){
+        done=t.pair
+        const {width,height}=this.owner.viewport,v=z.view
+        const about=([a,b])=>({x:(a.x+b.x)/2*v.w/width,y:(a.y+b.y)/2*v.h/height,span:Math.max(20,Math.hypot((a.x-b.x)*v.w/width,(a.y-b.y)*v.h/height))})
+        const was=about(z.from),is=about(done),scale=clamp(v.scale*is.span/was.span,1,4)
+        const w=v.w/scale,h=v.h/scale
+        const left=clamp(v.left+was.x/v.scale-is.x/scale,0,Math.max(0,v.endX-w)),top=clamp(v.top+was.y/v.scale-is.y/scale,0,Math.max(0,v.endY-h))
+        this.scale=scale
+        z.now={...v,scale,left,top}
+        await Promise.all([this.cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:scale}),
+          this.cdp.send('DOM.scrollIntoViewIfNeeded',{objectId:z.root,rect:{x:left-v.rootX,y:top-v.rootY,width:w,height:h}})])
       }
-      send('touchMove',{touchPoints:spot(),timestamp})}
-    if(m.phase==='end'||m.phase==='cancel'){
-      this.touching=null
-      send(m.phase==='end'?'touchEnd':'touchCancel',{timestamp})
+    }catch{}finally{z.busy=false}
+  }
+  // Fingers on the viewer are fingers on the page. Chromium then does the rest as on any
+  // touch screen: it scrolls and glides without waiting for the network, tells a tap from
+  // the touch that stops a glide, finds the link under a wide thumb, and zooms with two fingers.
+  touch(m){
+    const send=(...args)=>this.dispatchTouch(...args)
+    const {width,height}=this.owner.viewport,k=width/this.owner.clientSize.w
+    const points=(Array.isArray(m.points)?m.points:[]).slice(0,10).filter(Array.isArray).map(([id,x,y,r])=>{
+      // A phone can report anything from a pinpoint to a whole thumb.
+      const radius=clamp(r,12,20)*k
+      return {id:clamp(id,0,31)|0,x:clamp(clamp(x,0,1)*width,0,width-1),y:clamp(clamp(y,0,1)*height,0,height-1),radiusX:radius,radiusY:radius,force:1}
+    })
+    if(m.phase==='start'&&points.length){
+      if(points.length===1){
+        if(this.touching&&!this.touching.zoom)send('touchCancel')
+        this.touching={last:0,from:points[0]}
+        this.selecting=false
+      }else if(this.touching)this.touching.from=null
     }
+    const t=this.touching
+    if(!t){
+      if(!this.selecting)return
+      if(m.phase==='move'&&points.length)this.extend(m.points[0][1],m.points[0][2])
+      if(m.phase==='end'||m.phase==='cancel'){this.selecting=false;this.run('surfChosen').catch(quiet)}
+      return
+    }
+    if(points.length>1){t.pair=points;t.first??=points}else t.first=null
+    if(t.zoom){
+      this.display.scroll()
+      if(m.phase==='cancel'||!points.length){this.touching=null;return}
+      if(points.length>1){
+        // Fingers came or went, so what they hold now is the new starting point.
+        if(m.phase!=='move'&&t.zoom.now){t.zoom.from=points;t.zoom.view=t.zoom.now}
+        t.lone=null
+        this.stepPinch(t)
+        return
+      }
+      // One finger is left. It may just be slower to lift, but if it moves on, it scrolls.
+      t.lone??=points[0]
+      if(Math.hypot(points[0].x-t.lone.x,points[0].y-t.lone.y)<10*k)return
+      this.touch({...m,phase:'start'})
+      return
+    }
+    // The finger's own timing sets the speed, not when each message arrived. The quickest
+    // message so far shows how far apart the two clocks are.
+    const time=clamp(m.t,0,1e12),apart=Date.now()-Math.max(time,clamp(m.now,0,1e12))
+    this.apart=this.apart===undefined||apart-this.apart>1000?apart:Math.min(apart,this.apart+.5)
+    const stamp=time=>t.last=Math.max(t.last,(this.apart+time)/1000)
+    if(m.phase==='start'&&points.length){
+      t.began=time
+      this.display.scroll()
+      return send(points.length===1?'touchStart':'touchMove',points,stamp(time))
+    }
+    if(m.phase==='move'&&points.length){
+      this.display.scroll()
+      const {from}=t,[to]=points
+      t.from=null
+      if(from&&points.length===1){
+        // Chromium drops the movement that starts a scroll. Keep that part tiny, or a
+        // first message that comes late would lose most of the swipe.
+        const far=Math.hypot(to.x-from.x,to.y-from.y),near=Math.max(16,7*k)
+        if(far>near)send('touchMove',[{...to,x:from.x+(to.x-from.x)*near/far,y:from.y+(to.y-from.y)*near/far}],stamp(t.began+(time-t.began)*near/far))
+      }
+      return send('touchMove',points,stamp(time))
+    }
+    if(m.phase==='end'&&points.length)return send('touchMove',points,stamp(time))
+    this.touching=null
+    send(m.phase==='end'?'touchEnd':'touchCancel',[],stamp(time))
+  }
+  // A finger held still. On text it selects a word, and moving on selects more. Elsewhere
+  // it is a right-click, unless the page is using that finger itself, as games do.
+  async hold(m){
+    const held=this.touching
+    if(!held)return
+    const found=await within(this.run('surfHold',clamp(m.x,0,1),clamp(m.y,0,1)),400).catch(()=>({menu:true}))
+    if(!found||this.touching!==held)return
+    this.touching=null
+    await this.dispatchTouch('touchCancel')
+    if(found.text){this.selecting=true;return}
+    const p={...this.spot(found.x??m.x,found.y??m.y),button:'right',clickCount:1}
+    this.cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',...p,buttons:2}).catch(quiet)
+    this.cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',...p,buttons:0}).catch(quiet)
+  }
+  // Only the newest place matters, so a slow page is asked once at a time.
+  async extend(x,y){
+    this.reach=[x,y]
+    if(this.extending)return
+    this.extending=true
+    try{
+      while(this.reach&&this.selecting){
+        const [x,y]=this.reach
+        this.reach=null
+        await this.run('surfExtend',clamp(x,0,1),clamp(y,0,1))
+      }
+    }catch{}finally{this.extending=false}
   }
   input(m){
-    if(m.type==='release'&&this.touching)this.touch({phase:'cancel',t:this.touching.last})
-    if(m.type!=='release'&&m.action!=='move')this.owner.lastInput=performance.now()
+    if(m.type==='release'&&this.touching){
+      this.touching=null
+      this.dispatchTouch('touchCancel')
+    }
+    // Moving a mouse about is not yet doing something. Dragging with it is.
+    if(m.type!=='release'&&(m.action!=='move'||m.buttons)){
+      this.owner.lastInput=performance.now()
+      this.display.sharp=null
+    }
     if(m.type==='pointer'&&m.action==='touch')return this.touch(m)
+    if(m.type==='pointer'&&m.action==='hold')return this.hold(m).catch(quiet)
     if(m.type==='pointer'){
       const type={down:'mousePressed',up:'mouseReleased',move:'mouseMoved',wheel:'mouseWheel'}[m.action]
       if(typeof type!=='string')return
-      const p={type,x:clamp(m.x,0,1)*(this.owner.viewport.width-1),y:clamp(m.y,0,1)*(this.owner.viewport.height-1),
-        modifiers:clamp(m.mod,0,15)|0,buttons:clamp(m.buttons,0,31)|0}
+      const p={type,...this.spot(m.x,m.y),modifiers:clamp(m.mod,0,15)|0,buttons:clamp(m.buttons,0,31)|0}
       if(type==='mouseWheel'){
         this.display.motion()
         p.deltaX=clamp(m.dx,-2500,2500);p.deltaY=clamp(m.dy,-2500,2500)
       }else if(type!=='mouseMoved'){
         p.button=['left','middle','right'][m.button]||'left'
         p.clickCount=clamp(m.count,1,3)|0
-      }
+      }else if(p.buttons&1)p.button='left'
       this.cdp.send('Input.dispatchMouseEvent',p).catch(quiet)
       return
     }
@@ -1116,6 +1287,7 @@ class BrowserTab {
   dispose(){
     this.closed=true
     clearTimeout(this.monitor)
+    clearTimeout(this.unstick)
     this.display?.stop().catch(quiet)
     this.tap?.close()
     this.tap=null

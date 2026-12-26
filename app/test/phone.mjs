@@ -37,7 +37,8 @@ try{
   const drag=async(x,y,tx,ty,ms=300,still=0)=>{
     await touch('touchStart',x,y)
     const start=performance.now()
-    for(let k=0;k<1;){await sleep(10);k=Math.min(1,(performance.now()-start)/ms);await touch('touchMove',x+(tx-x)*k,y+(ty-y)*k)}
+    // A finger doesn't wait for the page. If it did, a flick would slow down before it ends.
+    for(let k=0;k<1;){await sleep(8);k=Math.min(1,(performance.now()-start)/ms);touch('touchMove',x+(tx-x)*k,y+(ty-y)*k).catch(()=>{})}
     if(still)await sleep(still)
     await touch('touchEnd')
   }
@@ -77,13 +78,16 @@ try{
   console.log('Movable circle passed.')
 
   const top=()=>page().evaluate(()=>Math.round(scrollY)),glide=async()=>{let a=await top();await until(async()=>{await sleep(120);const now=await top(),same=now===a;a=now;return same},'page settles');return a}
+  // Without the bar the page is taller.
+  const tall=()=>v.evaluate(()=>document.getElementById('screen').clientHeight)
+  await until(async()=>Math.abs(await page().evaluate(()=>innerHeight)-await tall())<=1&&await tall()===780,'the page fills the screen');await sleep(300)
   await page().evaluate(()=>{clicks=menus=0})
   await drag(195,600,195,300,700,250);let y=await glide()
   assert.ok(Math.abs(y-300)<=15,'the page follows the finger exactly, moved '+y)
   await drag(195,600,195,400,110);await sleep(60);const released=await top(),rest=await glide()
   assert.ok(rest-y>450,'a flick keeps going, moved '+(rest-y))
   await drag(195,300,195,700,110);await sleep(250)
-  await tap(195,400);const caught=await top();await sleep(400)
+  await tap(195,400);await sleep(80);const caught=await top();await sleep(400)
   assert.ok(Math.abs(await top()-caught)<60,'a touch stops a gliding page')
   assert.equal(await page().evaluate(()=>clicks+menus),0,'scrolling and stopping never click')
   await sleep(1300);await tap(195,400);await until(()=>page().evaluate(()=>clicks===1),'a tap still clicks')
