@@ -34,7 +34,7 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
   }
   // Someone is waiting to see what this does, so pictures are shown as soon as they arrive.
   // After a swipe the page keeps gliding, which is still their doing.
-  function emit(action,p,extra={},urgent=400){if(urgent)player.hurry?.(urgent);send({type:'pointer',action,...p,...extra})}
+  function emit(action,p,extra={},urgent=400,calm=false){if(urgent)player.hurry?.(urgent,calm);send({type:'pointer',action,...p,...extra})}
   function flush(){
     if(frame){cancelAnimationFrame(frame);frame=null}
     if(dragged)touch('move',performance.now())
@@ -54,7 +54,7 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
       points.push([f.id,x,y,f.radius]);t=Math.max(t,f.t)
     }
     dragged=false;sentAt=now
-    emit('touch',{points},{phase,t:t||now,now},phase==='end'&&moved?1600:500)
+    emit('touch',{points},{phase,t:t||now,now},phase==='end'&&moved?900:500,!moved)
   }
   function schedule(){
     if(!frame)frame=requestAnimationFrame(flush)
@@ -120,7 +120,7 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
     count(e)
     flush()
     settle()
-    emit('down',point(e),{button:e.button,buttons:e.buttons,count:clicks})
+    emit('down',point(e),{button:e.button,buttons:e.buttons,count:clicks},400,true)
   }
   const follow=e=>{
     if(e.pointerType==='touch'){
@@ -166,12 +166,12 @@ export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>fal
       const now=performance.now()
       dragged=false;sentAt=now
       if(fingers.size)touch('end')
-      else emit('touch',{points:[]},{phase:up?'end':'cancel',t:e.timeStamp,now},moved?1600:500)
+      else emit('touch',{points:[]},{phase:up?'end':'cancel',t:e.timeStamp,now},moved?900:500,!moved)
       return
     }
     if(!e.isPrimary)return
     flush()
-    emit('up',point(e),{button:e.button,buttons:e.buttons,count:clicks})
+    emit('up',point(e),{button:e.button,buttons:e.buttons,count:clicks},400,true)
   }
   canvas.onpointerup=canvas.onpointercancel=release
   // Stops the phone's own magnifier, zoom and copies of each touch as mouse events.

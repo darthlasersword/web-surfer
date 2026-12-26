@@ -54,3 +54,10 @@ export function youtubeId(value) {
     path==='watch'?u.searchParams.get('v'):['embed','live','shorts'].includes(path)?id:''
   return /^[\w-]{11}$/.test(raw||'')?raw:''
 }
+// This PC, the home network and the tailnet.
+export function isPrivate(host){
+  host=host.toLowerCase().replace(/\.$/,'')
+  if(host.startsWith('['))return !/^\[[23]/.test(host)
+  if(/^\d+(\.\d+){3}$/.test(host))return /^(0|10|127)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
+  return !host.includes('.')||/\.(localhost|local|lan|home|internal|arpa|ts\.net)$/.test(host)
+}

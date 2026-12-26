@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
 import {bundledBrowser, BundleError} from './bundle.mjs'
+import {threats} from './threats.mjs'
 import {WebSocketServer} from 'ws'
 import {BrowserSession} from './browser.mjs'
 import {sweep} from './transfer.mjs'
@@ -285,6 +286,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   const i=process.argv.indexOf('--port')
   const port=Number(i>0?process.argv[i+1]:process.env.PORT||8787)
   sweep()
+  threats.keep()
   const host=createHost()
   const term=startConsole(host.gate)
   host.server.on('error',e=>{

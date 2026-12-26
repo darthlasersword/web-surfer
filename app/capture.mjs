@@ -113,36 +113,30 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
     Promise.resolve(deliver(msg)).catch(() => {})
   }
 
-  // Map Chromium's monotonic audio sample clock onto Chromium's wall clock (same clock as
-  // Page.screencastFrame metadata.timestamp) with a lower-envelope filter so main-thread
-  // stalls and MessagePort bursts cannot skew audio timestamps.
+  // Chromium stamps every piece of sound when it is made, but on a clock of its own. The
+  // quickest delivery so far shows how far that clock is from the wall clock, which pictures
+  // use too. A busy page delays the delivery, never the stamp, so sound and picture stay matched.
   let clockAnchor = null
-  function startWallAt(endFrame, samples) {
-    const sampleMs = endFrame * (1000 / 48000)
-    const nowWall = performance.timeOrigin + performance.now()
-    const obs = nowWall - sampleMs
-    if (clockAnchor === null || obs < clockAnchor || obs - clockAnchor > 250) {
-      clockAnchor = obs
-    } else {
-      clockAnchor += Math.min(obs - clockAnchor, 0.04)
-    }
-    return clockAnchor + sampleMs - samples * (1000 / 48000)
+  function soundWallAt(timestampUs) {
+    const ms = timestampUs / 1000
+    const obs = performance.timeOrigin + performance.now() - ms
+    if (clockAnchor === null || obs < clockAnchor || obs - clockAnchor > 1000) clockAnchor = obs
+    else clockAnchor += Math.min(obs - clockAnchor, 0.004)
+    return clockAnchor + ms
   }
 
   // Keep the clock running through short pauses, so picture and sound stay matched.
-  const QUIET = 48000 * 4
-  let silentStartWall = 0, silentSamples = 0, lastAudibleFrame = -1
+  const QUIET = 4000
+  let silentStartWall = 0, silentSamples = 0, lastAudible = -Infinity
   function flushSilence() {
     if (silentSamples > 0 && inFlight < 64) {
       postRaw('Z' + silentStartWall.toFixed(1) + ':' + silentSamples)
     }
     silentSamples = 0
   }
-  function handleChunk(buf, endFrame, samples, silent) {
-    if (!on) { silentSamples = 0; lastAudibleFrame = -1; return }
-    const startWall = startWallAt(endFrame, samples)
+  function handleChunk(buf, startWall, samples, silent) {
     if (silent) {
-      if (lastAudibleFrame < 0 || endFrame - lastAudibleFrame > QUIET) { silentSamples = 0; return }
+      if (startWall - lastAudible > QUIET) { silentSamples = 0; return }
       if (silentSamples === 0) silentStartWall = startWall
       silentSamples += samples
       if (silentSamples >= 3840) flushSilence()
@@ -150,17 +144,61 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
     }
     if (silentSamples > 0) flushSilence()
     if (inFlight >= 96) return
-    const resetQoa = lastAudibleFrame < 0 || endFrame - lastAudibleFrame > 9600
-    lastAudibleFrame = endFrame
-    if (encodeQoa && samples % 20 === 0) {
-      postBytes('Q', startWall, encodeQoa(buf, resetQoa))
-    } else {
-      postBytes('A', startWall, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
+    const resetQoa = startWall - lastAudible > 200
+    lastAudible = startWall
+    if (encodeQoa) postBytes('Q', startWall, encodeQoa(buf, resetQoa))
+    else postBytes('A', startWall, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
+  }
+
+  // Makes 20 ms packets at 48 kHz from whatever rate and size Chromium delivers.
+  const PACKET = 960
+  let rawL = new Float32Array(16384), rawR = new Float32Array(16384), rawLen = 0, rawPos = 1
+  let rawWall = null, rawRate = 0, out = new Int16Array(PACKET * 2), outLen = 0, outWall = 0, outPeak = 0
+  function restartPackets() { rawLen = 0; rawPos = 1; rawWall = null; outLen = 0; outPeak = 0 }
+  function takeSound(data) {
+    const n = data.numberOfFrames, rate = data.sampleRate, wall = soundWallAt(data.timestamp)
+    // Where this piece should begin if nothing is missing. A gap starts over.
+    const off = rawWall === null ? Infinity : wall - rawWall - rawLen * 1000 / rate
+    if (rate !== rawRate || Math.abs(off) > 40 || rawLen + n > rawL.length) { restartPackets(); rawRate = rate; rawWall = wall }
+    else rawWall += Math.max(-0.05, Math.min(0.05, off * 0.02))
+    data.copyTo(rawL.subarray(rawLen, rawLen + n), {planeIndex: 0, format: 'f32-planar'})
+    if (data.numberOfChannels > 1) data.copyTo(rawR.subarray(rawLen, rawLen + n), {planeIndex: 1, format: 'f32-planar'})
+    else rawR.set(rawL.subarray(rawLen, rawLen + n), rawLen)
+    rawLen += n
+    const step = rate / 48000
+    while (rawPos + 2 < rawLen) {
+      const i = Math.floor(rawPos), mu = rawPos - i
+      if (!outLen) outWall = rawWall + rawPos * 1000 / rate
+      for (let c = 0; c < 2; c++) {
+        const x = c ? rawR : rawL, y0 = x[i - 1], y1 = x[i], y2 = x[i + 1], y3 = x[i + 2]
+        const v = mu ? (((-0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3) * mu + y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3) * mu - 0.5 * y0 + 0.5 * y2) * mu + y1 : y1
+        out[outLen * 2 + c] = Math.max(-1, Math.min(1, v)) * 32767
+        const p = Math.abs(v)
+        if (p > outPeak) outPeak = p
+      }
+      rawPos += step
+      if (++outLen === PACKET) {
+        handleChunk(out, outWall, PACKET, outPeak <= 0.00003)
+        outLen = 0; outPeak = 0
+      }
+    }
+    const used = Math.floor(rawPos) - 1
+    if (used > 0) {
+      rawL.copyWithin(0, used, rawLen); rawR.copyWithin(0, used, rawLen)
+      rawLen -= used; rawPos -= used; rawWall += used * 1000 / rate
+    }
+  }
+  async function readSound(track) {
+    const reader = new MediaStreamTrackProcessor({track, maxBufferSize: 50}).readable.getReader()
+    for (;;) {
+      const {value, done} = await reader.read()
+      if (done) return
+      try { if (on) takeSound(value) } finally { value.close() }
     }
   }
 
   // 60 fps WebCodecs H.264/VP9 video tap on the captured tab video track.
-  let vtrack = null
+  let vtrack = null, strack = null
   let videoOn = false, videoLoopId = 0, videoReader = null, videoEnc = null
   let videoAnchor = null, needKey = true, hostPaused = false
   let vCfg = {maxW: 1920, maxH: 1080, fps: 60, bitrate: 10_000_000, quality: 0.92}
@@ -175,11 +213,8 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
     const mediaMs = timestampUs / 1000
     const nowWall = performance.timeOrigin + performance.now()
     const obs = nowWall - mediaMs
-    if (videoAnchor === null || obs < videoAnchor || obs - videoAnchor > 250) {
-      videoAnchor = obs
-    } else {
-      videoAnchor += Math.min(obs - videoAnchor, 0.04)
-    }
+    if (videoAnchor === null || obs < videoAnchor || obs - videoAnchor > 1000) videoAnchor = obs
+    else videoAnchor += Math.min(obs - videoAnchor, 0.004)
     return videoAnchor + mediaMs
   }
 
@@ -351,78 +386,6 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
     } catch {}
   }
 
-  let ready
-  function setup() {
-    if (!ready) ready = (async () => {
-      const ctx = new AudioContext({sampleRate: 48000, latencyHint: 'interactive'})
-      // 20 ms stereo packets (960 frames). Emits exact AudioWorklet sample frame counts.
-      const program = `class Tap extends AudioWorkletProcessor {
-        constructor(){super();this.buf=new Int16Array(1920);this.i=0;this.peak=0}
-        process(inputs){
-          let l=inputs[0]?.[0], r=inputs[0]?.[1] || l
-          if(!l)return true
-          for(let i=0;i<l.length;i++){
-            const lv=l[i], rv=r[i]
-            this.buf[this.i++]=Math.max(-1,Math.min(1,lv))*32767
-            this.buf[this.i++]=Math.max(-1,Math.min(1,rv))*32767
-            const p=Math.max(Math.abs(lv),Math.abs(rv))
-            if(p>this.peak)this.peak=p
-            if(this.i===1920){
-              const endFrame=currentFrame+i+1
-              if(this.peak>0.00003){
-                const out=this.buf
-                this.buf=new Int16Array(1920)
-                this.port.postMessage({buf:out,endFrame,samples:960,silent:false},[out.buffer])
-              }else{
-                this.port.postMessage({endFrame,samples:960,silent:true})
-              }
-              this.i=0;this.peak=0
-            }
-          }
-          return true
-        }
-      }; registerProcessor('tap',Tap)`
-      let tap
-      try {
-        const src = URL.createObjectURL(new Blob([program], {type: 'text/javascript'}))
-        try { await ctx.audioWorklet.addModule(src) } finally { URL.revokeObjectURL(src) }
-        tap = new AudioWorkletNode(ctx, 'tap', {channelCount: 2, channelCountMode: 'explicit'})
-        tap.port.onmessage = e => {
-          const d = e.data
-          handleChunk(d.buf, d.endFrame, d.samples, d.silent)
-        }
-      } catch {
-        // Media in an insecure context or with a restrictive worklet policy.
-        tap = ctx.createScriptProcessor(1024, 2, 2)
-        let buf = new Int16Array(1920), pos = 0, peak = 0, totalFrames = 0
-        tap.onaudioprocess = e => {
-          const l = e.inputBuffer.getChannelData(0), r = e.inputBuffer.getChannelData(1)
-          for (let i = 0; i < l.length; i++) {
-            const lv = l[i], rv = r[i]
-            buf[pos++] = Math.max(-1, Math.min(1, lv)) * 32767
-            buf[pos++] = Math.max(-1, Math.min(1, rv)) * 32767
-            const p = Math.max(Math.abs(lv), Math.abs(rv))
-            if (p > peak) peak = p
-            totalFrames++
-            if (pos === 1920) {
-              if (peak > 0.00003) {
-                const out = buf
-                buf = new Int16Array(1920)
-                handleChunk(out, totalFrames, 960, false)
-              } else {
-                handleChunk(null, totalFrames, 960, true)
-              }
-              pos = 0; peak = 0
-            }
-          }
-        }
-      }
-      ctx.tap = tap
-      tap.connect(ctx.destination)
-      return ctx
-    })().catch(err => { ready = null; throw err })
-    return ready
-  }
   return {
     // Chromium picks the tab by its title. See sound.mjs.
     async start() {
@@ -447,15 +410,16 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
         throw Error('No tab audio')
       }
       track.addEventListener('ended', () => { stopVideoEncoder(); postRaw('E') })
-      const ctx = await setup()
-      ctx.createMediaStreamSource(new MediaStream([track])).connect(ctx.tap)
-      await ctx[on ? 'resume' : 'suspend']()
+      strack = track
+      strack.enabled = on
+      readSound(track).catch(() => postRaw('E'))
     },
-    // A tab nobody is listening to costs nothing. Its clock restarts with it.
-    async use(value) {
+    // A tab nobody is listening to sends nothing.
+    use(value) {
       on = value
-      if (value) clockAnchor = null
-      if (ready) await (await ready)[value ? 'resume' : 'suspend']()
+      if (strack) strack.enabled = value
+      silentSamples = 0; lastAudible = -Infinity
+      restartPackets()
     },
     // Holds the encoder back, or lets it go on with the newest picture.
     hold(value) {
@@ -486,7 +450,6 @@ export function captureSound(binding, codec = 'pcm', videoCodec = '') {
       hostPaused = false
       videoLoopId++
       if (videoOn) {
-        videoAnchor = null
         needKey = true
         vtrack.enabled = true
         runVideoLoop(videoLoopId)

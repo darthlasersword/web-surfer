@@ -86,7 +86,7 @@
   <iframe hidden id="direct" referrerpolicy="origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" title="YouTube player" allowfullscreen></iframe>
   <textarea id="keys" aria-label="Type on the remote page" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
   <div id="wait" hidden><span class="spinner"></span><span id="waiting">Opening page…</span></div>
-  <div id="issue" hidden><strong>Couldn’t open this page</strong><span id="reason"></span><div><button id="tryVideo" hidden>Play on this device</button><button id="retry" class="primary">Try again</button><button id="return">Home</button></div></div>
+  <div id="issue" hidden><strong id="issueTitle">Couldn’t open this page</strong><span id="reason"></span><div><button id="tryVideo" hidden>Play on this device</button><button id="retry" class="primary">Try again</button><button id="return">Home</button><button id="anyway" hidden>Open anyway</button></div></div>
   <form id="find" role="search" hidden>
     <input id="findText" type="text" placeholder="Find in page" aria-label="Find in page" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
     <span id="findCount" role="status"></span>
@@ -128,16 +128,12 @@
   <div class="zoom" role="group" aria-label="Zoom"><svg><use href="#glass"/></svg><span>Zoom</span><button id="zoomOut" title="Zoom out (Ctrl+−)" aria-label="Zoom out"><svg><use href="#minus"/></svg></button><button id="zoomReset" title="Reset zoom (Ctrl+0)">100%</button><button id="zoomIn" title="Zoom in (Ctrl++)" aria-label="Zoom in"><svg><use href="#plus"/></svg></button></div>
   <button id="findOpen"><svg><use href="#glass"/></svg>Find in page<kbd>Ctrl+F</kbd></button>
   <hr>
-  <button id="saved"><svg><use href="#star"/></svg>Bookmarks</button>
-  <button id="historyOpen"><svg><use href="#clock"/></svg>History</button>
-  <button id="downloadsOpen"><svg><use href="#download"/></svg>Downloads</button>
+  <button id="saved"><svg><use href="#star"/></svg>Bookmarks, history and downloads</button>
   <hr>
   <button id="pdf"><svg><use href="#sheet"/></svg>Save as PDF</button>
   <button id="shot"><svg><use href="#camera"/></svg>Save screenshot</button>
-  <button id="replay"><svg><use href="#again"/></svg><span>Replay last 5s</span><kbd>Alt+R</kbd></button>
   <button id="sound"><svg><use href="#volume"/></svg><span>Mute audio</span></button>
   <button id="kb"><svg><use href="#keyboard"/></svg>Show keyboard</button>
-  <button id="shrink"><svg><use href="#down"/></svg>Shrink bar to a circle</button>
   <button id="fullscreen"><svg><use href="#expand"/></svg>Full screen</button>
   <hr>
   <button id="settingsOpen"><svg><use href="#gear"/></svg>Settings</button>
@@ -178,34 +174,26 @@
 </dialog>
 <dialog id="settings" aria-labelledby="settingsTitle">
   <div class="heading"><h2 id="settingsTitle">Settings</h2><button id="settingsClose" class="tool" aria-label="Close"><svg><use href="#x"/></svg></button></div>
-  <h3>Look</h3>
   <div class="group">
-    <button id="dark" role="switch" aria-checked="false"><svg><use href="#moon"/></svg><span>Dark mode<small>Sites that offer both themes follow this</small></span><i class="switch" aria-hidden="true"></i></button>
-    <button id="darken" role="switch" aria-checked="false"><svg><use href="#sheet"/></svg><span>Darken every site<small>Also recolors sites that only have a light theme</small></span><i class="switch" aria-hidden="true"></i></button>
-  </div>
-  <h3>Picture</h3>
-  <div class="group">
-    <label><svg><use href="#sliders"/></svg><span>Quality<small>Best is for fast networks. Compatibility fixes odd colors</small></span><select id="quality" aria-label="Streaming quality"><option value="best">Best</option><option value="clear">High</option><option value="auto">Balanced</option><option value="fast">Data saver</option><option value="safe">Compatibility</option></select></label>
-    <button id="smooth" role="switch" aria-checked="true"><svg><use href="#clock"/></svg><span>Smooth video buffer<small>Evens out videos while you only watch. Touching the page turns it off for a moment</small></span><i class="switch" aria-hidden="true"></i></button>
-    <button id="hd" role="switch" aria-checked="false"><svg><use href="#expand"/></svg><span>Adaptive 1080p<small>Adjusts to your screen, connection and computer</small></span><i class="switch" aria-hidden="true"></i></button>
-    <button id="gpu" role="switch" aria-checked="false"><svg><use href="#chip"/></svg><span>Hardware acceleration<small>Uses the PC’s graphics card. Restarts the browser</small></span><i class="switch" aria-hidden="true"></i></button>
-  </div>
-  <h3>Search and privacy</h3>
-  <div class="group">
+    <button id="dark" role="switch" aria-checked="false"><svg><use href="#moon"/></svg><span>Dark mode</span><i class="switch" aria-hidden="true"></i></button>
+    <label><svg><use href="#sliders"/></svg><span>Picture</span><select id="quality" aria-label="Picture quality"><option value="auto">Smooth (720p)</option><option value="clear">Sharp (1080p)</option><option value="fast">Data saver (480p)</option><option value="safe">Compatibility</option></select></label>
     <label><svg><use href="#glass"/></svg><span>Search with</span><select id="engine" aria-label="Search engine"></select></label>
-    <button id="block" role="switch" aria-checked="false"><svg><use href="#shield"/></svg><span>Block ads and trackers<small>Turn it off for one site from the lock in the address bar</small></span><i class="switch" aria-hidden="true"></i></button>
-    <button id="sites" role="switch" aria-checked="false"><svg><use href="#saveIcon"/></svg><span>Stay signed in to sites<small>Keeps cookies and site data, encrypted, on the PC</small></span><i class="switch" aria-hidden="true"></i></button>
-    <button id="remember" role="switch" aria-checked="false"><svg><use href="#clock"/></svg><span>Remember history<small>Keeps it in this browser after the window closes</small></span><i class="switch" aria-hidden="true"></i></button>
+    <button id="block" role="switch" aria-checked="false"><svg><use href="#shield"/></svg><span>Block ads and dangerous sites</span><i class="switch" aria-hidden="true"></i></button>
+    <button id="sites" role="switch" aria-checked="false"><svg><use href="#saveIcon"/></svg><span>Stay signed in to sites<small>Keeps cookies, encrypted, on the PC</small></span><i class="switch" aria-hidden="true"></i></button>
+    <button id="remember" role="switch" aria-checked="false"><svg><use href="#clock"/></svg><span>Save history<small>Off means no page you visit is written down</small></span><i class="switch" aria-hidden="true"></i></button>
   </div>
-  <h3>Shortcuts and backup</h3>
-  <div class="group">
-    <button id="edit"><svg><use href="#pencil"/></svg><span>Edit home screen shortcuts</span></button>
-    <button id="export"><svg><use href="#download"/></svg><span>Back up bookmarks and settings</span></button>
-    <button id="import"><svg><use href="#sheet"/></svg><span>Restore a backup</span></button>
-  </div>
-  <h3 id="keyHead">Keyboard</h3>
-  <dl id="keyList"></dl>
-  <div class="group"><button id="wipe"><svg><use href="#again"/></svg><span>Clear &amp; restart<small>Erases cookies and site data. Bookmarks stay</small></span></button></div>
+  <details>
+    <summary>More</summary>
+    <div class="group">
+      <button id="edit"><svg><use href="#pencil"/></svg><span>Edit home screen shortcuts</span></button>
+      <button id="export"><svg><use href="#download"/></svg><span>Back up bookmarks and settings</span></button>
+      <button id="import"><svg><use href="#sheet"/></svg><span>Restore a backup</span></button>
+      <button id="gpu" role="switch" aria-checked="false"><svg><use href="#chip"/></svg><span>Use the PC’s graphics card<small>Turn it off if pictures look wrong</small></span><i class="switch" aria-hidden="true"></i></button>
+      <button id="wipe"><svg><use href="#again"/></svg><span>Clear &amp; restart<small>Erases cookies and site data. Bookmarks stay</small></span></button>
+    </div>
+    <h3 id="keyHead">Keyboard</h3>
+    <dl id="keyList"></dl>
+  </details>
 </dialog>
 <div id="toast" role="status" hidden></div>
 </body>

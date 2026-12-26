@@ -11,7 +11,8 @@ import {readFile} from 'node:fs/promises'
 import {Sound,soundArgs,mark} from './sound.mjs'
 import {Downloads} from './downloads.mjs'
 import {observePage,patchPage} from './page.mjs'
-import {address,size,layout,youtubeId,youtubeHost} from './public/navigation.mjs'
+import {address,size,layout,youtubeId,youtubeHost,isPrivate} from './public/navigation.mjs'
+import {threats} from './threats.mjs'
 import {Display,profiles} from './display.mjs'
 import {Pace,Ease} from './pace.mjs'
 
@@ -29,17 +30,37 @@ function plain(raw){
 }
 const hostOf=url=>{try{return new URL(url).hostname}catch{return ''}}
 const originOf=url=>{try{return new URL(url).origin}catch{return ''}}
-// This PC, the home network and the tailnet.
-export function isPrivate(host){
-  host=host.toLowerCase().replace(/\.$/,'')
-  if(host.startsWith('['))return !/^\[[23]/.test(host)
-  if(/^\d+(\.\d+){3}$/.test(host))return /^(0|10|127)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
-  return !host.includes('.')||/\.(localhost|local|lan|home|internal|arpa|ts\.net)$/.test(host)
-}
 const fileName=(title,url,ext)=>((title||hostOf(url)||'page').replace(/\s+/g,' ').slice(0,80)+ext)
 const within=(work,ms)=>{
   const stop=new AbortController()
   return Promise.race([work,sleep(ms,null,{signal:stop.signal}).then(()=>{throw Error('Timed out')})]).finally(()=>stop.abort())
+}
+
+// What is looked at before it loads: pages, frames, scripts and anything at home.
+const watched=[{resourceType:'Document'},{resourceType:'Script'},...['localhost','*.localhost','127.*','0.*','10.*','172.*','192.168.*','169.254.*','100.*','[*','*.local','*.lan','*.home','*.internal','*.ts.net'].flatMap(h=>['://'+h+'/*','://'+h+':*'].map(u=>({urlPattern:'http*'+u})))]
+
+// Runs in that blank page.
+function holdWindows(contextId){
+  const held=new Map()
+  let id=0
+  const tell=(sessionId,method,params={})=>chromium.send(JSON.stringify({id:++id,method,params,sessionId}))
+  chromium.onmessage=text=>{
+    const {method,params,sessionId}=JSON.parse(text)
+    if(method==='Target.attachedToTarget'){
+      const {targetId,openerId,browserContextId}=params.targetInfo,watch=openerId&&browserContextId===contextId
+      if(watch){
+        held.set(params.sessionId,targetId)
+        tell(params.sessionId,'Fetch.enable',{patterns:[{resourceType:'Document'}]})
+      }
+      // Its own tab has taken over by then.
+      setTimeout(()=>{held.delete(params.sessionId);tell(undefined,'Target.detachFromTarget',{sessionId:params.sessionId})},watch?15000:0)
+    }else if(method==='Fetch.requestPaused'){
+      const {requestId,request,frameId}=params,targetId=held.get(sessionId)
+      verdict(request.url,targetId,frameId===targetId).catch(()=>'').then(bad=>
+        tell(sessionId,bad?'Fetch.failRequest':'Fetch.continueRequest',{requestId,...(bad?{errorReason:bad}:{})}))
+    }
+  }
+  tell(undefined,'Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:true,filter:[{type:'page'},{exclude:true}]})
 }
 
 export class BrowserSession {
@@ -59,8 +80,11 @@ export class BrowserSession {
     this.lastInput=-Infinity
     this.icons=new Map()
     this.allowed=new Set()
+    this.trusted=new Set()
+    this.turned=new Map()
     this.resume=randomBytes(24).toString('hex')
     this.downloads=new Downloads(this.transfer,event=>this.send(event))
+    this.downloads.dangerous=url=>this.dangerous(url)
     this.downloads.onbegin=frame=>{
       // A link that opened a new window only to download leaves an empty tab.
       for(const tab of this.tabs.values())if(tab.mainId===frame&&!tab.lastURL&&tab.popup)tab.page.close().catch(quiet)
@@ -87,11 +111,10 @@ export class BrowserSession {
     this.profile=Object.hasOwn(profiles,init.quality)?profiles[init.quality]:profiles.auto
     this.clientSize={w:init.w,h:init.h}
     this.hd=init.hd!==false
-    this.target=this.profile.max>1920?1440:1080
-    this.pace.limit(this.profile.bitrate||9_500_000)
+    this.target=this.profile.short
+    this.pace.limit(this.profile.bitrate||9_500_000,this.profile.short)
     this.block=init.block!==false
     this.theme=init.theme==='light'?'light':'dark'
-    this.darken=!!init.darken
     this.touch=!!init.touch
     this.muted=!!init.muted
     if(typeof init.video==='string')this.videoCodec=init.video==='h264'?'h264':''
@@ -110,6 +133,8 @@ export class BrowserSession {
   }
   refit(){Promise.resolve(this.receive({type:'resize',...this.clientSize})).catch(quiet)}
   setAllowed(hosts){this.allowed=new Set(Array.isArray(hosts)?hosts.filter(h=>typeof h==='string').slice(0,2000):[])}
+  // Whether a site is known to be dangerous, unless someone chose to open it anyway.
+  dangerous(url){const host=hostOf(url);return this.block&&!!host&&!this.trusted.has(host)&&threats.has(host)}
   blocks(url){return this.block&&!this.allowed.has(hostOf(url))}
   async start(init){
     const executablePath=bundledBrowser()
@@ -170,9 +195,31 @@ export class BrowserSession {
     this.spare()
     await this.downloads.open(browser,await this.next.page)
     // Chromium hands over a tab for sound without asking (see sound.mjs). Only the
-    // private helper pages may ask. No website may, or it could record other tabs.
+    // private helper pages may ask. No website may, or it could record other tabs. Chromium
+    // doesn't always heed this, so patchPage takes the way to ask out of every page as well.
     await this.downloads.cdp.send('Browser.setPermission',{permission:{name:'display-capture'},setting:'denied',browserContextId:this.downloads.context})
+    await this.watchWindows().catch(quiet)
     this.welcome(false)
+  }
+  // A window opened by a site begins loading before its tab here is ready to look at it. So a
+  // blank page, in a context of its own that no site can reach, checks the first requests of
+  // each new one. Playwright holds a new window until its own scripts are in, which leaves time
+  // for this. Never let this release a window itself: that would be before patchPage has run,
+  // and a site could then record other tabs (see test/security.mjs).
+  async watchWindows(){
+    const ctx=await this.browser.newContext(),page=await ctx.newPage(),cdp=await ctx.newCDPSession(page)
+    const {targetInfo}=await cdp.send('Target.getTargetInfo')
+    await page.exposeFunction('verdict',(url,targetId,main)=>{
+      if(!this.dangerous(url))return ''
+      const tab=main&&[...this.tabs.values()].find(t=>t.mainId===targetId)
+      if(tab){tab.stopped(url);return 'Aborted'}
+      // A window is only reported once it shows something, if only an error.
+      if(main)this.turned.set(targetId,url)
+      return 'BlockedByClient'
+    })
+    await this.downloads.cdp.send('Target.exposeDevToolsProtocol',{targetId:targetInfo.targetId,bindingName:'chromium'})
+    await page.reload()
+    await page.evaluate(holdWindows,this.downloads.context)
   }
   welcome(resumed){
     this.send({type:'ready',block:this.block,saving:!!this.sites,transfer:this.transfer.token,limit:this.transfer.limit,
@@ -205,7 +252,7 @@ export class BrowserSession {
   attach(ws,init){
     this.ws=ws
     return this.enqueue(async()=>{
-      const {theme,darken,touch}=this
+      const {theme,touch}=this
       this.configure(init)
       this.last=this.active?.id
       await this.active?.display.stop()
@@ -213,7 +260,8 @@ export class BrowserSession {
       this.hidden=false
       await Promise.all([...this.tabs.values()].map(async tab=>{
         await tab.filter().catch(quiet)
-        if(theme!==this.theme||darken!==this.darken)await tab.paint().catch(quiet)
+        await Promise.all([...tab.sessions.values()].map(s=>tab.guard(s).catch(quiet)))
+        if(theme!==this.theme)await tab.paint().catch(quiet)
         if(touch!==this.touch)await Promise.all([...tab.sessions.values()].map(s=>tab.feel(s.cdp).catch(quiet)))
       }))
       this.welcome(true)
@@ -256,6 +304,8 @@ export class BrowserSession {
       await tab.resize()
       if(this.closed||page.isClosed())return
       if(popup)this.send({type:'created',tab:id,url:tab.lastURL})
+      const turned=this.turned.get(tab.mainId)
+      if(turned){this.turned.delete(tab.mainId);tab.stopped(turned)}
       if(tab.lastURL)tab.report()
       tab.hear(ready?.tap)
       this.spare()
@@ -352,25 +402,28 @@ export class BrowserSession {
     if(m.type==='block'||m.type==='allow'){
       if(m.type==='block')this.block=!!m.value
       else this.setAllowed(m.hosts)
-      await all(tab=>tab.filter())
+      await all(async tab=>{await tab.filter();await Promise.all([...tab.sessions.values()].map(s=>tab.guard(s)))})
       this.send({type:'blocking',block:this.block})
       return
     }
-    if(m.type==='theme'||m.type==='darken'){
-      if(m.type==='theme')this.theme=m.value==='light'?'light':'dark'
-      else this.darken=!!m.value
+    if(m.type==='theme'){
+      this.theme=m.value==='light'?'light':'dark'
       return all(tab=>tab.paint())
+    }
+    if(m.type==='trust'){
+      if(typeof m.host==='string'&&m.host)this.trusted.add(m.host.toLowerCase())
+      return
     }
     if(m.type==='forgetDownload')return this.downloads.cancel(m.id)
     if(m.type==='resize'||m.type==='quality'){
       if(m.type==='quality'){
         if(typeof m.value!=='string'||!Object.hasOwn(profiles,m.value))return
         this.profile=profiles[m.value]
-        this.target=this.profile.max>1920?1440:1080
-        this.pace.limit(this.profile.bitrate||9_500_000)
+        this.target=this.profile.short
+        this.pace.limit(this.profile.bitrate||9_500_000,this.profile.short)
       }else{
         this.clientSize={w:m.w,h:m.h}
-        if(typeof m.hd==='boolean'&&m.hd!==this.hd){this.hd=m.hd;this.target=this.profile.max>1920?1440:1080}
+        if(typeof m.hd==='boolean'&&m.hd!==this.hd){this.hd=m.hd;this.target=this.profile.short}
       }
       this.fit()
       const tab=this.active
@@ -549,6 +602,30 @@ class BrowserTab {
     return true
   }
   snapshot(){return {id:this.id,url:this.lastURL,title:this.title,icon:this.favicon,loading:this.loading,zoom:this.zoom}}
+  // Looks at every page, frame and script before it loads, and stops those from dangerous sites.
+  async guard(s){
+    const on=this.owner.block
+    if(on===!!s.guarded)return
+    s.guarded=on
+    if(!on)return s.cdp.send('Fetch.disable')
+    if(!s.watching){
+      s.watching=true
+      s.cdp.on('Fetch.requestPaused',({requestId,request,resourceType,frameId})=>{
+        const top=resourceType==='Document'&&frameId===this.mainId
+        // Sites have no business with this PC, the router or anything else at home.
+        const prying=!top&&isPrivate(hostOf(request.url))&&this.lastURL&&!isPrivate(hostOf(this.lastURL))
+        const bad=prying||this.owner.dangerous(request.url),page=bad&&top
+        if(page)this.stopped(request.url)
+        // Stopping a page this way leaves the one before it in place.
+        s.cdp.send(bad?'Fetch.failRequest':'Fetch.continueRequest',{requestId,...(bad?{errorReason:page?'Aborted':'BlockedByClient'}:{})}).catch(quiet)
+      })
+    }
+    await s.cdp.send('Fetch.enable',{patterns:watched})
+  }
+  stopped(url){
+    this.busy(false)
+    this.send({type:'problem',url:plain(url),danger:hostOf(url),message:hostOf(url)+' is on a list of sites that spread malware, steal passwords or run scams. It was stopped before it could load.'})
+  }
   // Applies ad blocking to this tab and the frames other sites have in it.
   async filter(url=this.lastURL){
     const on=this.owner.blocks(url)
@@ -568,10 +645,9 @@ class BrowserTab {
       s.cosmeticId=null
     }
   }
-  // Tells sites which theme the viewer uses, and can darken those that have none.
+  // Tells sites which theme the viewer uses.
   async paint(){
     await this.page.emulateMedia({colorScheme:this.owner.theme})
-    await this.cdp.send('Emulation.setAutoDarkModeOverride',this.owner.darken?{enabled:true}:{})
   }
   async setZoom(value){
     this.zoom=clamp(value,.25,5)||1
@@ -627,7 +703,9 @@ class BrowserTab {
   }
   steer(now){
     if(!this.tap?.hasVideo)return
-    const {pace}=this.owner,full=pace.full(now)
+    const {pace}=this.owner
+    pace.watching=this.audioActive&&now-this.owner.lastInput>1500
+    const full=pace.full(now)
     this.tap.hold(full)
     clearTimeout(this.unstick)
     // An answer that never comes must not leave the picture frozen.
@@ -701,6 +779,7 @@ class BrowserTab {
       source:'('+observePage.toString()+')('+JSON.stringify(binding)+','+this.owner.touch+')'
     })
     await this.filterSession(session,this.owner.blocks(this.lastURL)).catch(quiet)
+    await this.guard(session).catch(quiet)
     return session
   }
   // A page seen on a touch screen is told so. It then offers what a finger can use, and
@@ -799,6 +878,8 @@ class BrowserTab {
       if(frame!==page.mainFrame()){this.hookFrame(frame).catch(quiet);return}
       const raw=frame.url()
       if(raw.startsWith('chrome-error:'))return
+      // A window a site opened may have loaded before it could be watched.
+      if(this.owner.dangerous(raw)){this.stopped(raw);this.lastURL='';page.goto('about:blank').catch(quiet);return}
       const was=this.lastURL
       this.lastURL=plain(raw)
       if(hostOf(was)!==hostOf(this.lastURL)){

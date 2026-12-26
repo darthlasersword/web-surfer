@@ -1,11 +1,11 @@
 // The picture side of a tab. Most viewers get a video stream (see capture.mjs), plus a
 // sharp still when the page rests. Others get every frame as a complete image.
 export const profiles = {
-  best: {fps:60, max:2560, jpeg:95, bitrate:22_000_000, bufferAll:true},
-  auto: {fps:60, max:1920, jpeg:84, bitrate:9_500_000,  bufferAll:true},
-  fast: {fps:30, max:1280, jpeg:62, bitrate:3_500_000,  bufferAll:true},
-  clear:{fps:60, max:1920, jpeg:92, bitrate:15_000_000, bufferAll:true},
-  safe: {fps:15, max:1920, png:true}
+  // `short` is the most pixels the short side gets.
+  auto: {fps:60, max:1920, short:720,  jpeg:84, bitrate:6_000_000,  bufferAll:true},
+  fast: {fps:30, max:1280, short:480,  jpeg:62, bitrate:2_000_000,  bufferAll:true},
+  clear:{fps:60, max:1920, short:1080, jpeg:92, bitrate:12_000_000, bufferAll:true},
+  safe: {fps:15, max:1920, short:1080, png:true}
 }
 const ignore=()=>{}
 const STILL_CHUNK=24000
@@ -78,8 +78,7 @@ export class Display {
   frame(level){
     const v=this.tab.owner.viewport
     if(!v)return {width:1920,height:1080}
-    const cap=this.tab.owner.profile?.max>1920&&level===1080?1440:level
-    const k=Math.min(1,cap/Math.min(v.width,v.height))
+    const k=Math.min(1,level/Math.min(v.width,v.height))
     return {width:2*Math.max(1,Math.round(v.width*k/2)),height:2*Math.max(1,Math.round(v.height*k/2))}
   }
   fits(got){
@@ -265,10 +264,10 @@ export class Display {
     this.flush()
   }
   // Called for every new picture while things move. `late` means the connection genuinely
-  // couldn't carry this size, so Adaptive 1080p can step down cleanly.
+  // couldn't carry this size, so the picture can step down cleanly.
   measure(now,late){
     const {owner}=this.tab
-    if(!owner.hd||owner.hidden||owner.profile?.max>1920&&!late)return
+    if(!owner.hd||owner.hidden)return
     const s=this.sample??={start:now,total:0,late:0,clean:now}
     s.total++
     if(late)s.late++
@@ -282,7 +281,7 @@ export class Display {
       owner.target=levels[at+1]
       this.sample=null
       this.recast()
-    }else if(at>0&&now-s.clean>=(owner.patience||6000)){
+    }else if(at>0&&levels[at-1]<=(owner.profile?.short??1080)&&now-s.clean>=(owner.patience||6000)){
       owner.target=levels[at-1]
       owner.raisedAt=now
       this.sample=null

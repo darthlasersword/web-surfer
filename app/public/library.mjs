@@ -5,13 +5,18 @@ const MAX_HISTORY=1000
 export function library({open,edit,send,notify,bookmarks}){
   const panel=$('library'),list=$('libraryList'),search=$('librarySearch'),button=$('downloads')
   let section='bookmarks',keep=!!read('keepHistory',false)
-  const store=()=>keep?'localStorage':'sessionStorage'
-  let history=read('history',[],store())
+  let history=keep?read('history',[]):[]
+  // Off means that nothing is written down, here or for this window only. Older versions did.
+  function forget(){
+    history=[]
+    for(const store of ['localStorage','sessionStorage'])try{window[store].removeItem('surfer.history')}catch{}
+  }
+  if(!keep)forget()
   const downloads=new Map(),fresh=new Set()
   const tabs=[...$('librarySections').children]
 
   function visit(url,title,icon){
-    if(!url)return
+    if(!url||!keep)return
     const last=history[0]
     if(last?.url===url){if(title)last.title=title}
     else history.unshift({url,title:title||'',time:Date.now()})
@@ -22,12 +27,13 @@ export function library({open,edit,send,notify,bookmarks}){
   }
   function save(){
     // Icons are the first thing to go if this browser runs out of room.
-    if(!write('history',history,store()))write('history',history.slice(0,200).map(({icon,...h})=>h),store())
+    if(!write('history',history))write('history',history.slice(0,200).map(({icon,...h})=>h))
   }
   function setKeep(value){
-    try{window[store()].removeItem('surfer.history')}catch{}
     keep=value
-    write('keepHistory',keep);save()
+    write('keepHistory',keep)
+    if(!keep)forget()
+    if(!panel.hidden)render()
   }
   const day=time=>{
     const d=new Date(time),today=new Date();today.setHours(0,0,0,0)
@@ -45,7 +51,7 @@ export function library({open,edit,send,notify,bookmarks}){
     row.append(main,...tools)
     return row
   }
-  const status=d=>({active:d.total>0?bytes(d.size)+' of '+bytes(d.total):bytes(d.size),done:bytes(d.size),failed:'The site stopped this download',cancelled:'Cancelled',full:'This session has no room for it'})[d.state]
+  const status=d=>({active:d.total>0?bytes(d.size)+' of '+bytes(d.total):bytes(d.size),done:bytes(d.size),failed:'The site stopped this download',cancelled:'Cancelled',full:'This session has no room for it',danger:'Blocked, as it comes from a dangerous site'})[d.state]
   function downloadRow(d){
     const row=node('div','entry'),main=node('button','main'),text=node('span','text')
     text.append(node('span','title',d.name),node('span','note',status(d)))
@@ -83,7 +89,7 @@ export function library({open,edit,send,notify,bookmarks}){
         list.append(siteRow(h,new Date(h.time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · '+hostname(h.url),
           iconButton('x','Remove from history',()=>{history.splice(history.indexOf(h),1);save();render()})))
       }
-      empty||=keep?'Pages you visit will be listed here.':'Pages you visit are listed here until you close this window. To keep them, turn on “Remember history” in Settings.'
+      empty||=keep?'Pages you visit will be listed here.':'History is off, so the pages you visit aren’t saved. You can turn it on in Settings.'
     }else{
       for(const d of [...downloads.values()].reverse())if(has(d))list.append(downloadRow(d))
       empty||='Files you download are listed here until the session ends.'
@@ -144,9 +150,11 @@ export function library({open,edit,send,notify,bookmarks}){
       if(!old&&d.state==='active')notify('Downloading '+d.name)
       if(d.state==='done'&&old?.state!=='done'){
         if(panel.hidden||section!=='downloads')fresh.add(d.id)
-        if(needsTap)notify(d.name+' is ready.',{label:'Save',run:()=>fetchFile(d)})
+        if(d.risky)notify(d.name+' could change this device. Save it only if you trust where it came from.',{label:'Save',run:()=>fetchFile(d)})
+        else if(needsTap)notify(d.name+' is ready.',{label:'Save',run:()=>fetchFile(d)})
         else{fetchFile(d);notify(d.name+' is on its way to this device.')}
       }
+      if(d.state==='danger')notify('Blocked '+d.name+'. It comes from a dangerous site.')
       if(d.state==='failed'||d.state==='full')notify('Couldn’t download '+d.name+'. '+status(d)+'.')
       refresh()
     },

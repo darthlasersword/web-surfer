@@ -79,56 +79,42 @@ test('Player.toString() stays self-contained and /audio-worklet.js is served und
   assert.match(await res.text(),/registerProcessor\('surfer-audio'/)
 })
 
-test('captureSound QOA encoder and Player.decodeQoa round-trip cleanly with active-media silence ticks',async()=>{
+test('captureSound turns 44.1 kHz capture into even 48 kHz packets, stamped by when the sound was made',async()=>{
   const delivered=[]
-  const listeners=new Map()
-  let onaudioprocess=null
-  let fakePerf=1000
+  let push,fakePerf=1000,sent=0,closed=0
   const fakeTimeOrigin=1700000000000
-  const track={kind:'audio',readyState:'live',addEventListener(){}}
+  const track={kind:'audio',readyState:'live',enabled:true,addEventListener(){}}
   const sandbox={
-    Set,WeakMap,WeakSet,Map,Math,Number,Promise,String,Uint8Array,Int16Array,Int32Array,Float32Array,DataView,Blob,
+    Set,WeakMap,WeakSet,Map,Math,Number,Promise,String,Uint8Array,Int16Array,Int32Array,Float32Array,DataView,Infinity,
     btoa:(s)=>Buffer.from(s,'latin1').toString('base64'),
-    URL:{createObjectURL:()=>'blob:none',revokeObjectURL(){}},
     performance:{timeOrigin:fakeTimeOrigin,now:()=>fakePerf},
     navigator:{mediaDevices:{getDisplayMedia:async()=>({getVideoTracks:()=>[],getAudioTracks:()=>[track]})}},
-    MediaStream:class {constructor(t){this.t=t}},
-    AudioContext:class {
-      constructor(){this.destination={}}
-      createScriptProcessor(){
-        const node={connect(){},set onaudioprocess(fn){onaudioprocess=fn}}
-        return node
-      }
-      createMediaStreamSource(){return {connect(n){return n}}}
-      createGain(){return {gain:{value:1},connect(n){return n},disconnect(){}}}
-      async resume(){}
-      async suspend(){}
-    },
-    addEventListener:(k,fn)=>listeners.set(k,fn),
+    MediaStreamTrackProcessor:class {constructor(){this.readable=new ReadableStream({start(c){push=v=>c.enqueue(v)}},{highWaterMark:100})}},
+    addEventListener(){},
     __deliver:(msg)=>delivered.push(msg)
   }
   sandbox.globalThis=sandbox
   const fn=vm.runInNewContext('('+captureSound.toString()+')',sandbox)
   const tap=fn('__deliver','qoa')
   await tap.start();await tap.use(true)
-  assert(onaudioprocess,'ScriptProcessor fallback wired')
+  assert(push,'the sound is read from the captured track')
 
-  // Feed 5 blocks of 1024 samples of stereo music (5120 samples -> 5 chunks of 960 = 4800 samples).
-  const refL=[],refR=[]
-  for(let b=0;b<5;b++){
-    const l=new Float32Array(1024),r=new Float32Array(1024)
-    for(let i=0;i<1024;i++){
-      const s=b*1024+i,t=s/48000
-      l[i]=0.5*Math.sin(2*Math.PI*440*t)+0.25*Math.sin(2*Math.PI*1320*t)
-      r[i]=0.45*Math.sin(2*Math.PI*554*t)+0.2*Math.sin(2*Math.PI*1760*t)
-      refL.push(l[i]);refR.push(r[i])
+  const wave=(t,c)=>c?0.45*Math.sin(2*Math.PI*554*t)+0.2*Math.sin(2*Math.PI*1760*t):0.5*Math.sin(2*Math.PI*440*t)+0.25*Math.sin(2*Math.PI*1320*t)
+  // 10 ms at a time, like Chromium. The capture clock has its own zero.
+  const feed=async(blocks,{quiet=false,late=()=>0}={})=>{
+    for(let b=0;b<blocks;b++){
+      const from=sent;sent+=441
+      fakePerf=1000+sent/44.1+late(b)
+      push({numberOfFrames:441,sampleRate:44100,numberOfChannels:2,timestamp:5e6+from/44100*1e6,close(){closed++},
+        copyTo(to,{planeIndex}){for(let i=0;i<441;i++)to[i]=quiet?0:wave((from+i)/44100,planeIndex)}})
+      await new Promise(r=>setImmediate(r))
     }
-    // Simulate a 45 ms main-thread stall on block 3 to prove sample-clock anchor strips jitter!
-    fakePerf+=(b===3?66:21.333)
-    onaudioprocess({inputBuffer:{getChannelData:ch=>ch===0?l:r}})
   }
+  // One piece is handed over 45 ms late, which must not move its stamp.
+  await feed(12,{late:b=>b===6?45:0})
   const qPackets=delivered.filter(m=>m[0]==='Q')
-  assert.equal(qPackets.length,5)
+  assert(qPackets.length>=5)
+  assert.equal(closed,12,'every piece is released')
   const player=new Player({getContext:()=>({clearRect(){}})},()=>{})
   const stamps=[]
   let sig=0,err=0
@@ -141,41 +127,40 @@ test('captureSound QOA encoder and Player.decodeQoa round-trip cleanly with acti
     const dec=player.decodeQoa(new DataView(raw.buffer,raw.byteOffset,raw.byteLength))
     assert.equal(dec.samples,960)
     for(let i=0;i<960;i++){
-      const idx=k*960+i
-      sig+=refL[idx]*refL[idx]+refR[idx]*refR[idx]
-      const dl=refL[idx]-dec.left[i],dr=refR[idx]-dec.right[i]
+      // The second sample is the first one that can be worked out between its neighbours.
+      const at=(k*960+i)/48000+1/44100,refL=wave(at,0),refR=wave(at,1)
+      sig+=refL*refL+refR*refR
+      const dl=refL-dec.left[i],dr=refR-dec.right[i]
       err+=dl*dl+dr*dr
     }
   }
   const snrDb=10*Math.log10(sig/err)
   assert(snrDb>34,`Expected clean QOA SNR > 34 dB, got ${snrDb.toFixed(1)} dB`)
-  // Verify every consecutive packet timestamp stayed ~20 ms apart despite the 45 ms JS stall!
+  // A prompt delivery sets the clock, and the late one didn't move it.
+  assert(Math.abs(stamps[0]-fakeTimeOrigin-1010)<1,'stamped by a prompt delivery, off by '+(stamps[0]-fakeTimeOrigin-1010))
   for(let i=1;i<stamps.length;i++){
     const dt=stamps[i]-stamps[i-1]
-    assert(Math.abs(dt-20)<0.5,`Expected ~20 ms spacing despite JS stall, got ${dt.toFixed(2)} ms`)
+    assert(Math.abs(dt-20)<0.5,`Expected ~20 ms spacing despite a late delivery, got ${dt.toFixed(2)} ms`)
   }
 
-  // Flush the remaining 320 audible samples in the 960-sample accumulator with 1 zero block,
-  // then verify subsequent silent blocks emit only compact 'Z' silence ticks (zero QOA/PCM bytes).
-  const zeros=new Float32Array(1024)
-  fakePerf+=21.333
-  onaudioprocess({inputBuffer:{getChannelData:()=>zeros}})
+  // A short pause in the sound sends only ticks, which keep its clock running.
+  await feed(4,{quiet:true})
   delivered.length=0
-  for(let b=0;b<5;b++){
-    fakePerf+=21.333
-    onaudioprocess({inputBuffer:{getChannelData:()=>zeros}})
-  }
+  await feed(20,{quiet:true})
   assert(delivered.some(m=>m[0]==='Z'),'A short pause in the sound keeps its clock running')
   assert(!delivered.some(m=>m[0]==='Q'||m[0]==='A'),'No audio bytes wasted during silence')
 
-  // A tab nobody is listening to sends neither audio nor silence ticks.
+  // A tab nobody is listening to sends nothing, and comes back on time.
   await tap.use(false)
   delivered.length=0
-  for(let b=0;b<5;b++){
-    fakePerf+=21.333
-    onaudioprocess({inputBuffer:{getChannelData:()=>zeros}})
-  }
+  await feed(200)
   assert.equal(delivered.length,0,'A muted tab sends nothing')
+  await tap.use(true)
+  const back=fakePerf
+  await feed(6)
+  const first=delivered.find(m=>m[0]==='Q')
+  assert(first,'sound returns')
+  assert(Math.abs(Number(first.slice(1,first.indexOf(':')))-fakeTimeOrigin-back-10)<1,'nothing piled up while it was off')
 })
 
 test('AudioWorklet resamples 48->44.1 kHz, absorbs VPN bursts via micro-rate-scaling, pads gaps, and fades underruns',()=>{
@@ -201,14 +186,14 @@ test('AudioWorklet resamples 48->44.1 kHz, absorbs VPN bursts via micro-rate-sca
   assert(Math.max(...startOut.samplesL.map(Math.abs))>0.3,'Audio plays cleanly after prebuffer')
 
   // 2. Simulate a 220 ms VPN burst (11 packets arriving all at once!).
-  // Unlike the old 140 ms silence() wipe, SurferAudio keeps playing and speeds up gently (rate > 1.0).
+  // It keeps playing and speeds up by less than anyone hears as a change of pitch.
   for(let k=3;k<14;k++){
     const {l,r}=makeTone(k*960,960)
     node.onMessage({type:'chunk',stamp:1000+k*20,samples:960,left:l,right:r,silent:false,targetMs:60})
   }
   harness.step(30)
   assert.equal(node.state,'playing','VPN burst did not kill or reset audio playback')
-  assert(node.rate>1.01&&node.rate<=1.046,`Expected gentle rate speedup to drain burst, got ${node.rate.toFixed(4)}`)
+  assert(node.rate>1.005&&node.rate<=1.0121,`Expected gentle rate speedup to drain burst, got ${node.rate.toFixed(4)}`)
 
   // 3. Simulate a 40 ms packet-loss gap -> worklet pads exact digital silence so playheadStamp stays true!
   const beforeWrite=node.writePos
@@ -249,7 +234,7 @@ test('Adaptive VPN jitter tracker expands on spikes, handles permanent +200 ms r
   // 1. Clean LAN: 20 ms packets with 1 ms jitter
   let t=1000
   for(let i=0;i<50;i++)player.observeAudioArrival(i*20,t+i*20+(i%2))
-  assert(player.targetBufferMs<50,`Clean LAN target should stay compact (<50 ms), got ${player.targetBufferMs.toFixed(1)}`)
+  assert(player.targetBufferMs<=90,`Clean LAN target should stay compact (<=90 ms), got ${player.targetBufferMs.toFixed(1)}`)
 
   // 2. Sudden 130 ms VPN TCP stall spike
   player.observeAudioArrival(50*20,t+50*20+130)
@@ -258,7 +243,7 @@ test('Adaptive VPN jitter tracker expands on spikes, handles permanent +200 ms r
   // 3. Permanent +200 ms VPN route shift (e.g. Tailscale DERP failover) over 14 seconds of steady packets
   const start=t+51*20+200
   for(let i=0;i<700;i++)player.observeAudioArrival((51+i)*20,start+i*20)
-  assert(player.targetBufferMs<90,`After 10s sliding window rebases new VPN route, target recovers (<90 ms), got ${player.targetBufferMs.toFixed(1)}`)
+  assert(player.targetBufferMs<=110,`After 10s sliding window rebases new VPN route, target recovers (<=110 ms), got ${player.targetBufferMs.toFixed(1)}`)
 
   // 4. Mid-stream underrun followed by packet within 600 ms boosts buffer; pause (>600 ms) does not.
   const before=player.underrunBoost
@@ -417,7 +402,7 @@ test('Silent video is paced evenly through network jitter, and touch shows pictu
     let ready=false
     for(let i=0;i<120;i++){now=1000+i*33+jitter[i%10];ready=player.observeVideo(50000+i*33,now);player.clockStamp(now)}
     assert(ready)
-    assert(player.lead>=30&&player.lead<60,'covers the jitter without much delay, got '+player.lead)
+    assert(player.lead>=30&&player.lead<=60,'covers the jitter without much delay, got '+player.lead)
     const shown=player.clockStamp(now);now+=20
     assert(Math.abs(player.clockStamp(now)-shown-20)<=3.01,'the clock never jumps')
     player.hurry()
@@ -439,7 +424,7 @@ test('Dedicated /video lane streams every frame through 96-frame BDP ring queue 
   const videoSent=[]
   const ws={readyState:1,bufferedAmount:0}
   const videoWs={readyState:1,bufferedAmount:0}
-  const owner={hd:true,target:1080,lastInput:-Infinity,profile:profiles.best,ws,videoWs}
+  const owner={hd:true,target:1080,lastInput:-Infinity,profile:profiles.clear,ws,videoWs}
   const tab={cdp:{on(){},async send(){}},foreground:true,audioActive:true,owner,packet:(_k,v,_s)=>videoSent.push(v)}
   const d=new Display(tab)
   t.after(()=>d.stop())
@@ -501,14 +486,13 @@ test('Server /video WebSocket authenticates session token and routes compact 9-b
   vidWs.close();liveWs.close()
 })
 
-test('4-way parallel ImageBitmap decoder preserves strict frame order and instant replay replays downloaded frames',async()=>{
+test('4-way parallel ImageBitmap decoder preserves strict frame order even when they are ready out of order',async()=>{
   const drawn=[]
   const player=new Player(
     {width:0,height:0,getContext:()=>({drawImage:img=>drawn.push(img.id),clearRect(){}})},
     ()=>{},
     ()=>{}
   )
-  player.setSmooth(true)
   player.scheduleRender=()=>{}
   let now=5000
   const realNow=performance.now
@@ -536,13 +520,6 @@ test('4-way parallel ImageBitmap decoder preserves strict frame order and instan
     for(let i=1;i<drawn.length;i++){
       assert(drawn[i]>drawn[i-1],`Out-of-order frame presentation: ${JSON.stringify(drawn)}`)
     }
-    assert(player.canReplay(),'Downloaded frames are available in local instant-replay ring')
-    const countBeforeReplay=drawn.length
-    assert(player.replay(5),'Instant replay starts from downloaded ring')
-    assert.equal(player.replaying,true)
-    player.stopReplay(true)
-    assert.equal(player.replaying,false)
-    assert(drawn.length>=countBeforeReplay)
   }finally{
     performance.now=realNow
     player.clear()

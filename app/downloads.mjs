@@ -5,6 +5,7 @@ import {createReadStream} from 'node:fs'
 import {mkdir,rm,stat,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {cleanName} from './transfer.mjs'
+import {risky} from './threats.mjs'
 
 const quiet=()=>{}
 const MAX_ITEMS=100
@@ -16,6 +17,7 @@ export class Downloads {
     this.items=new Map()
     this.streams=new Set()
     this.onbegin=quiet
+    this.dangerous=()=>false
   }
   async open(browser,page){
     const probe=await page.context().newCDPSession(page)
@@ -35,11 +37,13 @@ export class Downloads {
     this.items.set(item.id,item)
     return item
   }
-  begin({guid,frameId,suggestedFilename}){
+  begin({guid,frameId,suggestedFilename,url}){
     if([...this.items.values()].filter(i=>i.state==='active').length>=MAX_ITEMS)return this.halt(guid)
     const item=this.add(suggestedFilename||'download')
     item.guid=guid
     item.path=join(this.dir,guid)
+    item.risky=risky(item.name)
+    if(this.dangerous(String(url).replace(/^blob:/,''))){this.halt(guid);this.fail(item,'danger')}
     this.tell(item)
     this.onbegin(frameId)
   }
@@ -68,8 +72,8 @@ export class Downloads {
   tell(item){
     const show=()=>{
       item.timer=null
-      const {id,name,size,total,state}=item
-      this.send({type:'download',id,name,size,total,state})
+      const {id,name,size,total,state,risky}=item
+      this.send({type:'download',id,name,size,total,state,risky:!!risky})
     }
     clearTimeout(item.timer)
     if(item.state!=='active'||!item.timer&&!item.told){item.told=true;show()}
@@ -92,7 +96,7 @@ export class Downloads {
     if(item.state==='done')this.fail(item,'removed')
     this.items.delete(id)
   }
-  list(){return [...this.items.values()].map(({id,name,size,total,state})=>({id,name,size,total,state}))}
+  list(){return [...this.items.values()].map(({id,name,size,total,state,risky})=>({id,name,size,total,state,risky:!!risky}))}
   async serve(id,req,res){
     const item=this.items.get(id)
     const info=item?.state==='done'&&await stat(item.path).catch(quiet)

@@ -5,9 +5,9 @@ import {captureSound} from './capture.mjs'
 
 const home='https://sound.invalid/'
 const quiet=()=>{}
-// Tab capture hands over sound ~45 ms and video frames ~10 ms after the page's own media
+// Tab capture hands over sound ~40 ms and video frames ~10 ms after the page's own media
 // clock says they occur. Taking those delays off keeps lips and voices together.
-const CAPTURE_DELAY=45
+const CAPTURE_DELAY=40
 const VIDEO_CAPTURE_DELAY=10
 // Chromium chooses which tab to capture by title. A tab wears this one only while
 // it is being attached, and it is different each time Web Surfer starts.

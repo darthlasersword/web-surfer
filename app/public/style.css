@@ -330,6 +330,8 @@ main.away #screen{opacity:.45;transition:opacity .3s}
 #settings .group button:focus-visible{outline-offset:-3px}
 #settings small{display:block;font-size:.78rem;color:var(--muted);margin-top:2px;line-height:1.4}
 #settings select{padding:6px 8px;border-radius:8px;border-color:var(--line2);font-size:.85rem}
+#settings .group:first-of-type{margin-top:14px}
+#settings summary{margin:16px 4px 9px;font-size:.875rem;font-weight:550;color:var(--fg2);cursor:pointer}
 .switch{width:36px;height:21px;border-radius:12px}
 .switch:after{width:17px;height:17px}
 [role=switch][aria-checked=true] .switch:after{transform:translateX(15px)}

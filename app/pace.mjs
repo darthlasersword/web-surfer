@@ -8,7 +8,7 @@ const SHARE=.6
 const WINDOW=15000
 
 export class Pace {
-  constructor(max=9_500_000){this.max=max;this.rate=max;this.level=1080;this.patience=6000;this.reset()}
+  constructor(max=9_500_000){this.top=1080;this.max=max;this.rate=max;this.level=1080;this.patience=6000;this.watching=false;this.reset()}
   reset(){
     this.flying=new Map()
     this.trips=[]
@@ -21,13 +21,15 @@ export class Pace {
     this.checked=0
     this.clear=0
   }
-  limit(max){
+  limit(max,top=1080){
+    if(top!==this.top){this.top=this.level=top}
     // Someone who picks a better picture gets it at once, and a slow link turns it down again.
     if(max!==this.max){this.max=max;this.rate=max}
   }
   // The quickest recent round trip: what the connection takes with nothing queued.
   get base(){let min=Infinity;for(const t of this.trips)min=Math.min(min,t.min);return min===Infinity?0:min}
-  get slack(){return Math.min(80,Math.max(34,this.wobble*2.5))}
+  // A viewer who only watches has pictures and sound stored up, so there is no hurry then.
+  get slack(){return Math.min(this.watching?320:80,Math.max(this.watching?70:34,this.wobble*2.5))}
   sent(serial,size,now){this.flying.set(serial,{at:now,size})}
   ack(serial,now){
     const frame=this.flying.get(serial)
@@ -47,7 +49,7 @@ export class Pace {
     // How fast a large picture came through is the least the connection can do.
     if(frame.size>Math.max(2500,this.rate/800))this.bursts.push({at:now,size:frame.size,trip})
     while(this.bursts[0]?.at<now-3000)this.bursts.shift()
-    this.wobble+=(Math.min(60,Math.abs(late-this.delay))-this.wobble)/16
+    this.wobble+=(Math.min(130,Math.abs(late-this.delay))-this.wobble)/16
     this.delay+=(late-this.delay)/4
   }
   // True while the next picture should wait.
@@ -91,16 +93,16 @@ export class Pace {
       this.clear=now
     }else if(this.strain=0,now-this.clear>1200)this.rate=Math.max(Math.min(rate,this.max),Math.min(this.max,room*1.15,rate*(this.delivered(now)>rate*.4?1.08:1.02)))
     if(sizes){
-      if(slow)this.level=Math.min(level,this.rate<1_000_000?480:this.rate<2_300_000?720:1080)
+      if(slow)this.level=Math.min(level,this.rate<1_000_000?480:this.rate<2_300_000?720:this.top)
       // Fast movement can need more than an encoder was asked to use. Fewer pixels help then,
       // and the sharp picture that follows once it stops makes up for them.
-      else if(jam&&this.link<this.max*1.6&&this.delivered(now)>rate*1.1&&(level===1080||rate<4_000_000)){this.strain=0;this.level=level===1080?720:480}
-      else if(this.strain>=6){this.strain=0;this.level=Math.min(level,720)}
-      else if(level<1080&&now-this.clear>this.patience&&this.rate>(level===480?1_800_000:3_800_000)){
-        this.level=level===480?720:1080
+      else if(jam&&this.link<this.max*1.6&&this.delivered(now)>rate*1.1&&(level>720||rate<4_000_000)){this.strain=0;this.level=Math.min(level,level>720?720:480)}
+      else if(this.strain>=6){this.strain=0;this.level=Math.min(level,level>720?720:480)}
+      else if(level<this.top&&now-this.clear>this.patience&&this.rate>(level===480?1_800_000:3_800_000)){
+        this.level=Math.min(this.top,level===480?720:1080)
         this.raised=this.clear=now
       }
-    }else this.level=1080
+    }else this.level=this.top
     // Small steps aren't worth interrupting the encoder for.
     if(Math.abs(this.rate-(this.told??this.max))<(this.told??this.max)*.08&&this.level===level&&this.rate!==this.max)return false
     const news=this.rate!==(this.told??this.max)||this.level!==level

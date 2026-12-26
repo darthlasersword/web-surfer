@@ -130,7 +130,7 @@ try{
   await sleep(400);await tap(...on(195,240));await until(()=>v.evaluate(()=>document.activeElement.id!=='keys'),'the keyboard closes')
   console.log('Phone typing passed.')
 
-  await until(()=>v.evaluate(()=>Math.min(screen.width?document.getElementById('screen').width:0,document.getElementById('screen').height)===1080),'full size at rest')
+  await until(()=>v.evaluate(()=>Math.min(screen.width?document.getElementById('screen').width:0,document.getElementById('screen').height)===720),'full size at rest')
   await sleep(2500)
   let bytes=0;const {tap:source}=session().active,packet=session().active.packet
   session().active.packet=function(kind,data,...rest){bytes+=data.length;return packet.call(this,kind,data,...rest)}

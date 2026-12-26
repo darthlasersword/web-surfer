@@ -50,25 +50,17 @@ const shelf=library({bookmarks,send,notify,
     openURL(active,url)
   },
   edit:i=>edit('bookmarks',i)})
-const quality=value=>value==='ultra'?'best':value
+// Names from earlier versions.
+const quality=value=>['ultra','best'].includes(value)?'clear':value
 $('quality').value=quality(read('quality','auto'))
 if(!$('quality').value)$('quality').value='auto'
-let block=!!read('block',true),hd=!!read('adaptive',true),smooth=!!read('smooth',true),sites=read('sites',''),wiping=false,forgetPending=false
-let darken=!!read('darken',false),engine=engines[read('engine','')]?read('engine',''):'google'
-player.setSmooth(smooth)
+let block=!!read('block',true),sites=read('sites',''),wiping=false,forgetPending=false
+let engine=engines[read('engine','')]?read('engine',''):'google'
 const allowed=new Set(read('allow',[])),zooms=read('zooms',{})
 function switches(){
-  for(const [id,value] of Object.entries({gpu,smooth,block,hd,darken,sites:!!sites,remember:shelf.keep,dark:theme.get()==='dark'}))$(id).setAttribute('aria-checked',String(value))
+  for(const [id,value] of Object.entries({gpu,block,sites:!!sites,remember:shelf.keep,dark:theme.get()==='dark'}))$(id).setAttribute('aria-checked',String(value))
 }
 switches()
-$('smooth').onclick=()=>{
-  smooth=!smooth;write('smooth',smooth);player.setSmooth(smooth);switches()
-  notify(smooth?'Videos play a moment behind, for fewer stutters.':'Videos play with as little delay as possible.')
-}
-$('hd').onclick=()=>{
-  hd=!hd;write('adaptive',hd);switches()
-  if(ready)send({type:'resize',...dimensions()})
-}
 $('sites').onclick=()=>{
   if(!sites){
     sites=crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','')
@@ -95,9 +87,7 @@ function playerID(){
 function setMenu(open){
   $('watch').hidden=$('direct').hidden&&!playerID()
   $('watch').textContent=$('direct').hidden?'Play on this device':'Return to website'
-  $('sound').hidden=$('kb').hidden=$('replay').hidden=!$('direct').hidden
-  $('replay').disabled=!active?.url||!ready||!$('direct').hidden||(!player.replaying&&!player.canReplay())
-  $('replay').querySelector('span').textContent=player.replaying?'Return to live':'Replay last 5s'
+  $('sound').hidden=$('kb').hidden=!$('direct').hidden
   for(const id of ['findOpen','pdf','shot'])$(id).disabled=!active?.url||!ready||!$('direct').hidden
   if(open)showSite(false)
   menu.hidden=!open
@@ -141,6 +131,10 @@ function toolbar(){
 function view(){
   toolbar()
   if(active.error){
+    $('issueTitle').textContent=active.danger?'Dangerous site blocked':'Couldn’t open this page'
+    $('retry').textContent=active.danger?'Go back':'Try again'
+    $('anyway').hidden=!active.danger
+    $('return').hidden=!!active.danger
     $('reason').textContent=active.error+(youtubeHost(active.url)&&!youtubeId(active.url)?
       ' Paste a video link in the address bar and choose “Play on this device” to try the player directly.':'')
     show('issue')
@@ -359,11 +353,6 @@ window.addEventListener('keydown',e=>{
   if(!e.altKey||e.ctrlKey||e.metaKey||popup.open)return
   const k=e.key.toLowerCase()
   if(k==='t'&&e.shiftKey){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)reopen();return}
-  if(k==='r'&&!e.shiftKey){
-    e.preventDefault();e.stopImmediatePropagation()
-    if(!e.repeat)toggleReplay()
-    return
-  }
   if(!['t','w','d','1','2','3','4','5','6','7','8','9'].includes(k))return
   e.preventDefault();e.stopImmediatePropagation()
   if(e.repeat)return
@@ -374,7 +363,7 @@ window.addEventListener('keydown',e=>{
   else if(k==='d')bar.focus()
   else activate([...tabs.values()].at(k==='9'?-1:Number(k)-1))
 },true)
-function dimensions(){return {w:$('page').clientWidth,h:$('page').clientHeight,hd}}
+function dimensions(){return {w:$('page').clientWidth,h:$('page').clientHeight}}
 // Describes this device to the host window when it asks for approval.
 let deviceHint={model:/iPad/.test(navigator.userAgent)?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':''}
 navigator.userAgentData?.getHighEntropyValues(['model','platform','platformVersion']).then(v=>{
@@ -383,7 +372,7 @@ navigator.userAgentData?.getHighEntropyValues(['model','platform','platformVersi
 function preferredVideoCodec(){
   return !player.webcodecsFailed&&typeof VideoDecoder==='function'&&typeof EncodedVideoChunk==='function'?'h264':''
 }
-function hello(){send({type:'hello',...dimensions(),device:deviceHint,quality:$('quality').value,gpu,block,allow:[...allowed],theme:theme.get(),darken,touch:coarse.matches,muted:player.muted,sites,wipe:wiping,audio:'qoa',video:preferredVideoCodec(),resume:wiping?'':resume})}
+function hello(){send({type:'hello',...dimensions(),device:deviceHint,quality:$('quality').value,gpu,block,allow:[...allowed],theme:theme.get(),touch:coarse.matches,muted:player.muted,sites,wipe:wiping,audio:'qoa',video:preferredVideoCodec(),resume:wiping?'':resume})}
 let relane
 function closeVideoSocket(){
   clearTimeout(relane)
@@ -416,8 +405,8 @@ function connectVideo(token){
     relane=setTimeout(()=>{if(!videoWs&&ready&&resume===token)connectVideo(token)},1500)
   }
 }
-function problem(t,message){
-  t.error=message;t.loading=false;t.pending=false
+function problem(t,message,danger=''){
+  t.error=message;t.danger=danger;t.loading=false;t.pending=false
   if(t===active)view()
 }
 // A phone that slept or changed networks can leave a connection that never
@@ -601,7 +590,7 @@ function message(m){
       return
     case 'title':
       if(t.error||!m.title&&t.title)return
-      t.title=m.title;label(t);stash()
+      t.title=t.safeTitle=m.title;label(t);stash()
       if(t.url)shelf.visit(t.url,t.title,t.icon)
       return
     case 'icon':
@@ -626,7 +615,7 @@ function message(m){
         }
         if(t===active)closeFind()
       }
-      t.url=m.url;t.pending=false
+      t.url=t.safe=m.url;t.pending=false
       if(m.title)t.title=m.title
       if(!t.url){t.loading=false;t.title='';if(t===active)player.clear()}
       label(t);stash()
@@ -638,7 +627,7 @@ function message(m){
     case 'link':newTab(m.url,m.focus);return
     case 'problem':
       if(m.url&&address(m.url,false)){t.url=m.url;t.title='';label(t)}
-      problem(t,m.message);return
+      problem(t,m.message,m.danger);return
     case 'videoIssue':
       if(m.url!==t.url)return
       t.stalled=true
@@ -759,7 +748,14 @@ for(const field of [bar,$('query')])field.addEventListener('input',warmup)
 bar.onkeydown=e=>{if(e.key==='Escape'){active.draft=null;bar.value=active.url;bar.blur();toolbar();if(active.url)screen.focus()}}
 $('home').onclick=home
 $('return').onclick=home
-$('retry').onclick=()=>{if(active.url)navigate(active.url);else home()}
+// Leaves a dangerous address for the page before it, which is still open on the host.
+function retreat(t){
+  if(!t.safe)return home()
+  Object.assign(t,{url:t.safe,title:t.safeTitle||'',error:'',danger:'',draft:null,loading:false})
+  label(t);stash();view()
+}
+$('anyway').onclick=()=>{send({type:'trust',host:active.danger});navigate(active.url)}
+$('retry').onclick=()=>{if(active.danger)retreat(active);else if(active.url)navigate(active.url);else home()}
 for(const id of ['back','forward'])$(id).onclick=()=>{
   if(closeVideo())return
   if(!ready)return
@@ -928,22 +924,7 @@ document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target)&&!$('mor
 menu.onclick=e=>{if(e.target.closest('button')&&!e.target.closest('.zoom'))setMenu(false)}
 $('edit').onclick=()=>list('links')
 $('saved').onclick=()=>shelf.show('bookmarks')
-$('historyOpen').onclick=()=>shelf.show('history')
-$('downloadsOpen').onclick=()=>shelf.show('downloads')
 for(const type of ['pdf','shot'])$(type).onclick=()=>{send({type});notify(type==='pdf'?'Making a PDF…':'Taking a screenshot…')}
-function toggleReplay(){
-  if(!active?.url||!ready||!$('direct').hidden)return
-  if(player.replaying){
-    player.stopReplay(true)
-    notify('Returned to live stream.')
-    return
-  }
-  player.unlock()
-  if(player.replay(5))notify('Replaying last 5s of downloaded frames…',{label:'Live',run:()=>player.stopReplay(true)})
-  else notify('Play a moment of video first to fill the replay buffer.')
-}
-player.onreplay=on=>{if(!menu.hidden)$('replay').querySelector('span').textContent=on?'Return to live':'Replay last 5s'}
-$('replay').onclick=()=>toggleReplay()
 $('sound').onclick=()=>{
   player.mute(!player.muted)
   icon('sound',player.muted?'silent':'volume')
@@ -1117,7 +1098,7 @@ function tapped({x,y}){
   guess=setTimeout(()=>{if(document.activeElement===$('keys'))screen.focus()},2500)
 }
 function typing(on){$('typeHere').hidden=$('orbKeys').hidden=!on}
-$('shrink').onclick=()=>shrink(true)
+
 phone.addEventListener('change',()=>orb.place())
 shrink(read('small',false)===true)
 window.addEventListener('keydown',e=>{
@@ -1239,13 +1220,12 @@ $('settingsOpen').onclick=()=>{switches();$('settings').showModal()}
 $('settingsClose').onclick=()=>$('settings').close()
 $('settings').onclick=e=>{if(e.target===$('settings')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close()}}
 $('dark').onclick=()=>{theme.set(theme.get()==='dark'?'light':'dark');switches();if(ready)send({type:'theme',value:theme.get()})}
-$('darken').onclick=()=>{darken=!darken;write('darken',darken);switches();if(ready)send({type:'darken',value:darken})}
 $('remember').onclick=()=>{shelf.setKeep(!shelf.keep);switches()}
 const ctrl=isMac?'⌘':'Ctrl+'
-for(const [keys,what] of [['Alt+T','New tab'],['Alt+W','Close tab'],['Alt+Shift+T','Reopen closed tab'],['Alt+R','Replay last 5s'],['Alt+1 to 9','Go to a tab'],[ctrl+'L','Address bar'],[ctrl+'F','Find in page'],
+for(const [keys,what] of [['Alt+T','New tab'],['Alt+W','Close tab'],['Alt+Shift+T','Reopen closed tab'],['Alt+1 to 9','Go to a tab'],[ctrl+'L','Address bar'],[ctrl+'F','Find in page'],
   [ctrl+'+ / − / 0','Zoom in, out, reset'],[ctrl+'R','Reload'],...(isMac?[]:[['Alt+← / →','Back, forward'],['Ctrl+H','History']]),[ctrl+'J','Downloads']])$('keyList').append(node('dt','',keys),node('dd','',what))
 $('export').onclick=()=>{
-  const data={app:'Web Surfer',version:1,links,bookmarks,settings:{engine,darken,block,adaptive:hd,smooth,quality:$('quality').value,theme:theme.get(),allow:[...allowed],zooms}}
+  const data={app:'Web Surfer',version:1,links,bookmarks,settings:{engine,block,quality:$('quality').value,theme:theme.get(),allow:[...allowed],zooms}}
   const a=node('a')
   a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
   a.download='web-surfer-backup.json';a.click()
@@ -1264,8 +1244,8 @@ $('restore').onchange=async()=>{
     if(Object.hasOwn(engines,o.engine)){engine=$('engine').value=o.engine;write('engine',engine)}
     if(Array.isArray(o.allow)){for(const h of o.allow)if(typeof h==='string')allowed.add(h);write('allow',[...allowed]);send({type:'allow',hosts:[...allowed]})}
     if(o.zooms&&typeof o.zooms==='object'){for(const [h,z] of Object.entries(o.zooms))if(z>=.25&&z<=5)zooms[h]=z;write('zooms',zooms)}
-    if(['best','auto','fast','clear','safe'].includes(quality(o.quality))&&quality(o.quality)!==$('quality').value){$('quality').value=quality(o.quality);$('quality').onchange()}
-    for(const [id,now,want] of [['darken',darken,o.darken],['block',block,o.block],['hd',hd,o.adaptive],['smooth',smooth,o.smooth],['dark',theme.get()==='dark',o.theme&&o.theme==='dark']])if(typeof want==='boolean'&&now!==want)$(id).click()
+    if(['auto','fast','clear','safe'].includes(quality(o.quality))&&quality(o.quality)!==$('quality').value){$('quality').value=quality(o.quality);$('quality').onchange()}
+    for(const [id,now,want] of [['block',block,o.block],['dark',theme.get()==='dark',o.theme&&o.theme==='dark']])if(typeof want==='boolean'&&now!==want)$(id).click()
     shortcuts();updateStar();shelf.render()
     $('settings').close();notify('Backup restored. '+added.length+(added.length===1?' bookmark':' bookmarks')+' added.')
   }catch{notify('That isn’t a Web Surfer backup.')}

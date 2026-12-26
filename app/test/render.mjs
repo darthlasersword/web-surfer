@@ -3,6 +3,7 @@ import {Player} from '../public/player.mjs'
 import {strict as assert} from 'node:assert'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {size} from '../public/navigation.mjs'
+import {profiles} from '../display.mjs'
 
 // Decode the real host packets through the production canvas player. Inspect
 // pixels on both sides of the center line and adjacent rows at desktop widths.
@@ -38,7 +39,7 @@ try{
     images.length=0
     await host.receive({type:'resize',w,h,hd})
     await host.receive({type:'quality',value:quality})
-    const {width,height}=size(w,h,1920,hd)
+    const {width,height}=size(w,h,1920,hd,profiles[quality].short)
     let result
     for(let n=0;n<100;n++){
       await sleep(50)

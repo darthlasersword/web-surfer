@@ -1,6 +1,7 @@
 // Hostile pages: they must not record other tabs, reach this PC with the viewer's
 // logins or open local files. Starting Chromium must not count as a wrong Windows password.
-import {BrowserSession,isPrivate} from '../browser.mjs'
+import {BrowserSession} from '../browser.mjs'
+import {isPrivate} from '../public/navigation.mjs'
 import {cleanName} from '../transfer.mjs'
 import {strict as assert} from 'node:assert'
 import {execFile} from 'node:child_process'

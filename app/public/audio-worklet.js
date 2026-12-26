@@ -2,7 +2,7 @@
 // Handles 48 kHz -> device sampleRate conversion, micro-time-scaling for VPN jitter/clock skew,
 // click-free underrun fades, crossfaded burst trims, and exact host-timestamp playhead reporting.
 const SRC_RATE = 48000
-const CAP = 240000 // 5.0 s stereo ring buffer at 48 kHz for deep VPN buffering & smooth replay
+const CAP = 240000 // 5.0 s stereo ring buffer at 48 kHz for deep VPN buffering
 const FADE_SAMPLES = 240 // 5 ms fade-in / fade-out
 const XFADE_SAMPLES = 480 // 10 ms crossfade on extreme burst trims
 const MOD32 = 4294967296
@@ -46,6 +46,7 @@ class SurferAudio extends AudioWorkletProcessor {
     this.xfadeLen = 0
     this.xfadePos = 0
     this.reportTick = 0
+    this.sinceAnchor = 0
     this.lastL = 0
     this.lastR = 0
   }
@@ -92,8 +93,10 @@ class SurferAudio extends AudioWorkletProcessor {
           this.writeZeros(pad)
         }
         this.anchors.push({idx: this.writePos, stamp})
-      } else if (Math.abs(gapMs) > 2) {
+      } else if (Math.abs(gapMs) > 2 || ++this.sinceAnchor >= 50) {
+        // The host's sound card and its clock drift apart over hours. Line them up every second.
         this.anchors.push({idx: this.writePos, stamp})
+        this.sinceAnchor = 0
       }
     }
 
@@ -243,8 +246,9 @@ class SurferAudio extends AudioWorkletProcessor {
     // Proportional rate control with deadband to absorb VPN bursts & crystal clock skew smoothly.
     const err = bufferedMs - this.targetMs
     let desiredRate = 1.0
-    if (err > 12) desiredRate = 1.0 + Math.min(0.045, (err - 12) * 0.00025)
-    else if (err < -12) desiredRate = 1.0 - Math.min(0.035, (-err - 12) * 0.0003)
+    // Speed is pitch, so stay below what an ear notices unless far off.
+    const far = Math.abs(err) - 20
+    if (far > 0) desiredRate = 1.0 + Math.sign(err) * Math.min(far > 250 ? 0.03 : 0.012, far * 0.0001)
     this.rate += (desiredRate - this.rate) * 0.06
 
     const step = (SRC_RATE / sampleRate) * this.rate

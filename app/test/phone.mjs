@@ -74,7 +74,8 @@ try{
   await tap(frame.x+100,frame.y+30);await v.waitForSelector('#orbKeys:not([hidden])');await shot('circle-keyboard')
   await v.tap('#orbKeys');await v.keyboard.type('hello');await until(()=>page().evaluate(()=>t.value==='hello'),'typing')
   await tap(...center(await orb()));await until(()=>v.isVisible('header'),'bar opens with one tap');assert.equal(await v.isVisible('#orbOpen'),false)
-  await v.tap('#more');await shot('menu');await v.tap('#shrink');assert.ok(await v.isVisible('#orbOpen'),'the menu can shrink it too')
+  await v.tap('#more');await shot('menu');await v.keyboard.press('Escape')
+  await drag(bar.x+bar.width/2,bar.y+10,bar.x+bar.width/2,bar.y+60,150);await until(()=>v.isVisible('#orbOpen'),'circle again')
   console.log('Movable circle passed.')
 
   const top=()=>page().evaluate(()=>Math.round(scrollY)),glide=async()=>{let a=await top();await until(async()=>{await sleep(120);const now=await top(),same=now===a;a=now;return same},'page settles');return a}
@@ -100,7 +101,7 @@ try{
   assert.ok(await page().evaluate(()=>row.scrollLeft)>150,'rows scroll sideways');assert.ok(await top()<5)
   await sleep(1300);await touch('touchStart',195,500);await sleep(700);await touch('touchEnd');await until(()=>page().evaluate(()=>menus===1),'holding still is a right-click')
   // Moving pictures may be lighter. A page at rest is always sharp.
-  await until(()=>v.evaluate(()=>Math.min(document.getElementById('screen').width,document.getElementById('screen').height)===1080),'sharp at rest')
+  await until(()=>v.evaluate(()=>Math.min(document.getElementById('screen').width,document.getElementById('screen').height)===720),'sharp at rest')
   assert.deepEqual(errors,[])
   console.log('Finger scrolling, flicking and tapping passed.')
 }catch(e){failed=e}finally{await stop()}
