@@ -230,4 +230,11 @@ export function patchPage(){
       el.dispatchEvent(new Event('surf-picker',{bubbles:true,composed:true}))
     }})
   }
+  // Buffer active HTML5 video and audio aggressively ahead so playback and replay never starve.
+  addEventListener('play',e=>{
+    const el=e.target
+    if(el instanceof HTMLMediaElement&&el.preload!=='auto'){
+      try{el.preload='auto'}catch{}
+    }
+  },true)
 }

@@ -44,6 +44,7 @@ const within=(work,ms)=>{
 export class BrowserSession {
   constructor(ws){
     this.ws=ws
+    this.videoWs=null
     this.tabs=new Map()
     this.popupId=0x80000000
     this.queue=Promise.resolve()
@@ -63,32 +64,58 @@ export class BrowserSession {
     }
   }
   send(event){if(!this.closed&&this.ws.readyState===1)this.ws.send(JSON.stringify(event))}
+  attachVideo(ws){
+    if(this.closed)return ws.close()
+    if(this.videoWs&&this.videoWs!==ws){try{this.videoWs.close(1000,'Replaced')}catch{}}
+    this.videoWs=ws
+    this.active?.syncVideoTap(true)
+    this.active?.display.flush()
+  }
+  detachVideo(ws){
+    if(this.videoWs===ws)this.videoWs=null
+  }
   // What the viewer decides. Sent again whenever it reconnects.
   configure(init){
     this.profile=Object.hasOwn(profiles,init.quality)?profiles[init.quality]:profiles.auto
     this.clientSize={w:init.w,h:init.h}
     this.hd=init.hd!==false
-    this.target=1080
+    this.target=this.profile.max>1920?1440:1080
     this.block=init.block!==false
     this.theme=init.theme==='light'?'light':'dark'
     this.darken=!!init.darken
     this.touch=!!init.touch
     this.muted=!!init.muted
+    if(typeof init.video==='string')this.videoCodec=init.video==='h264'?'h264':''
     this.setAllowed(init.allow)
-    this.viewport=size(init.w,init.h,this.profile.max,this.hd)
+    this.viewport=size(init.w,init.h,this.profile.max,this.hd,this.target)
   }
   setAllowed(hosts){this.allowed=new Set(Array.isArray(hosts)?hosts.filter(h=>typeof h==='string').slice(0,2000):[])}
   blocks(url){return this.block&&!this.allowed.has(hostOf(url))}
   async start(init){
     const executablePath=bundledBrowser()
+    this.videoCodec=init.video==='h264'?'h264':''
     this.configure(init)
     this.audioCodec=init.audio==='qoa'?'qoa':'pcm'
     // Each client gets a temporary profile. All its tabs share one browser context.
+    // Prevent background/occlusion throttling so the audio/video helper tab and headless
+    // compositor sustain full 60 fps + uninterrupted 20 ms AudioWorklet packets.
     const args=[
       '--disable-notifications','--noerrdialogs','--autoplay-policy=no-user-gesture-required',
-      '--disable-blink-features=AutomationControlled',...soundArgs
+      '--disable-blink-features=AutomationControlled',
+      '--disable-renderer-backgrounding','--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows','--disable-ipc-flooding-protection',
+      '--enable-quic','--media-cache-size=268435456','--disk-cache-size=268435456',
+      ...soundArgs
     ]
-    if(!init.gpu)args.push('--disable-gpu','--disable-accelerated-video-decode','--disable-accelerated-video-encode')
+    if(!init.gpu){
+      args.push('--disable-gpu','--disable-accelerated-video-decode','--disable-accelerated-video-encode')
+    }else{
+      args.push(
+        '--ignore-gpu-blocklist','--enable-gpu-rasterization','--enable-zero-copy',
+        '--enable-accelerated-video-decode','--enable-accelerated-video-encode',
+        '--enable-features=D3D11VideoDecoder,VaapiVideoDecoder,CanvasOopRasterization,ParallelDownloading,WebAssemblySimd'
+      )
+    }
     const options={
       headless:true, executablePath, chromiumSandbox:true,
       ...(process.env.WEB_SURFER_PROXY?{proxy:{server:process.env.WEB_SURFER_PROXY}}:{}),
@@ -101,6 +128,7 @@ export class BrowserSession {
     this.browser=browser
     browser.on('disconnected',()=>{
       if(this.closed)return
+      this.videoWs?.close(1011,'Browser closed')
       this.ws.close(1011,'Browser closed')
       this.onexit?.()
     })
@@ -118,7 +146,7 @@ export class BrowserSession {
     this.ctx=ctx
     if(init.sites)this.sites=await openSites(init.sites,this)
     this.clipboard=new Clipboard(browser,()=>this.share().catch(quiet))
-    this.sound=new Sound(browser,this.audioCodec)
+    this.sound=new Sound(browser,this.audioCodec,this.videoCodec)
     this.spare()
     await this.downloads.open(browser,await this.next.page)
     // Chromium hands over a tab for sound without asking (see sound.mjs). Only the
@@ -143,6 +171,7 @@ export class BrowserSession {
   // The viewer is gone, perhaps for a moment. Tabs stay open until it returns.
   detach(){
     this.ws=offline
+    if(this.videoWs){try{this.videoWs.close(1000,'Detached')}catch{}this.videoWs=null}
     this.hidden=true
     const tab=this.active
     if(tab)tab.input({type:'release'})
@@ -254,12 +283,22 @@ export class BrowserSession {
     // A page waiting for this answer may be holding up everything behind it.
     if(m.type==='answer'){this.tabs.get(m.tab)?.answer(m);return}
     if(m.type==='ack'){this.tabs.get(m.tab)?.display.ack(m.serial);return}
+    if(m.type==='keyframe'){this.tabs.get(m.tab)?.syncVideoTap(true);return}
     if(!this.pending&&m.type==='pointer'&&this.active&&m.tab===this.active.id&&!this.active.direct){
       this.active.input(m);return
     }
     return this.enqueue(()=>this.control(m),m.tab)
   }
   async control(m){
+    if(m.type==='videoCodec'){
+      this.videoCodec=m.value==='h264'?'h264':''
+      const tab=this.active
+      if(tab){
+        tab.syncVideoTap(true)
+        if(!tab.webcodecsStreaming&&tab.display.running&&!tab.display.png)tab.display.recast()
+      }
+      return
+    }
     if(m.type==='sites'){
       try{
         if(m.key&&!this.sites){
@@ -300,14 +339,16 @@ export class BrowserSession {
       if(m.type==='quality'){
         if(typeof m.value!=='string'||!Object.hasOwn(profiles,m.value))return
         this.profile=profiles[m.value]
+        this.target=this.profile.max>1920?1440:1080
       }else{
         this.clientSize={w:m.w,h:m.h}
-        if(typeof m.hd==='boolean'&&m.hd!==this.hd){this.hd=m.hd;this.target=1080}
+        if(typeof m.hd==='boolean'&&m.hd!==this.hd){this.hd=m.hd;this.target=this.profile.max>1920?1440:1080}
       }
-      this.viewport=size(this.clientSize.w,this.clientSize.h,this.profile.max,this.hd)
+      this.viewport=size(this.clientSize.w,this.clientSize.h,this.profile.max,this.hd,this.target)
       const tab=this.active
       if(!tab)return
       await tab.resize()
+      tab.syncVideoTap(true)
       if((m.type==='quality'||tab.display.running&&!tab.display.png)&&tab.lastURL&&!tab.direct)await tab.display.start()
       else tab.display.refresh()
       return
@@ -383,6 +424,7 @@ export class BrowserSession {
   }
   async finish(wipe){
     this.closed=true
+    if(this.videoWs){try{this.videoWs.close(1000,'Closing')}catch{}this.videoWs=null}
     await this.starting?.catch(quiet)
     await this.queue
     this.downloads.close()
@@ -419,11 +461,17 @@ class BrowserTab {
     this.zoom=1
     this.sessions=new Map()
     this.audioSeq=0
+    this.videoSeq=0
     this.lastAudioAt=0
+    this.lastWebcodecsAt=0
+    this.videoBackpressure=false
     this.monoOffset=performance.now()-Date.now()
   }
   get foreground(){return this.owner.active===this&&!this.closed&&!this.owner.closed}
   get audioActive(){return this.lastAudioAt>0&&performance.now()-this.lastAudioAt<600}
+  get webcodecsStreaming(){
+    return this.owner.videoCodec==='h264'&&!this.owner.profile?.png&&!!this.tap?.hasVideo&&this.lastWebcodecsAt>0
+  }
   hostStamp(wallMs){
     const now=performance.now()
     if(!Number.isFinite(wallMs))return now
@@ -437,10 +485,12 @@ class BrowserTab {
   }
   send(data){if(!this.closed)this.owner.send({...data,tab:this.id})}
   packet(kind,data,serial=0,stamp=performance.now()){
-    const {ws}=this.owner
-    if(this.owner.hidden||!this.foreground||this.direct||ws.readyState!==1||!this.lastURL)return
+    const {ws,videoWs}=this.owner
     const isAudio=kind==='A'||kind==='Q'||kind==='Z'
-    if(isAudio&&(this.owner.muted||ws.bufferedAmount>262144))return
+    const sock=!isAudio&&videoWs?.readyState===1?videoWs:ws
+    if(this.owner.hidden||!this.foreground||this.direct||sock.readyState!==1||!this.lastURL)return
+    const audioLimit=videoWs?.readyState===1?2097152:524288
+    if(isAudio&&(this.owner.muted||sock.bufferedAmount>audioLimit))return
     let buf
     if(kind==='Z'){
       buf=Buffer.allocUnsafe(15)
@@ -449,6 +499,13 @@ class BrowserTab {
       buf.writeUInt32BE(serial,5)
       buf.writeUInt32BE(Math.round(stamp)>>>0,9)
       buf.writeUInt16BE(Math.min(65535,Math.max(1,Number(data)|0)),13)
+    }else if(Buffer.isBuffer(data)){
+      buf=Buffer.allocUnsafe(13+data.length)
+      buf[0]=kind.charCodeAt(0)
+      buf.writeUInt32BE(this.id,1)
+      buf.writeUInt32BE(serial,5)
+      buf.writeUInt32BE(Math.round(stamp)>>>0,9)
+      data.copy(buf,13)
     }else{
       const len=Buffer.byteLength(data,'base64')
       buf=Buffer.allocUnsafe(13+len)
@@ -458,7 +515,7 @@ class BrowserTab {
       buf.writeUInt32BE(Math.round(stamp)>>>0,9)
       buf.write(data,13,len,'base64')
     }
-    ws.send(buf)
+    sock.send(buf)
   }
   snapshot(){return {id:this.id,url:this.lastURL,title:this.title,icon:this.favicon,loading:this.loading,zoom:this.zoom}}
   // Applies ad blocking to this tab and the frames other sites have in it.
@@ -490,8 +547,35 @@ class BrowserTab {
     await this.resize()
     this.display.refresh()
   }
-  // Sound. Only the tab in view is heard.
-  listen(){this.tap?.use(this.foreground&&!this.direct&&!this.owner.hidden&&!this.owner.muted)}
+  // Sound & WebCodecs 60 fps tab video. Only the tab in view streams.
+  listen(){
+    this.tap?.use(this.foreground&&!this.direct&&!this.owner.hidden&&!this.owner.muted)
+    this.syncVideoTap(false)
+  }
+  syncVideoTap(key=false){
+    if(!this.tap?.hasVideo)return
+    const on=this.owner.videoCodec==='h264'&&!this.owner.profile?.png&&this.foreground&&!this.direct&&!this.owner.hidden&&!!this.lastURL
+    if(!on){
+      this.lastWebcodecsAt=0
+      this.videoBackpressure=false
+      this.tap.setVideo({on:false})
+      return
+    }
+    const level=this.display?this.display.level():1080
+    const f=this.display?this.display.frame(level):(this.owner.viewport||{width:1920,height:1080})
+    const {profile}=this.owner
+    const scale=Math.min(1,(f.width*f.height)/(1920*1080))
+    const bitrate=Math.max(1_800_000,Math.round((profile.bitrate||9_500_000)*Math.max(0.35,scale)))
+    this.tap.setVideo({
+      on:true,
+      maxW:f.width,
+      maxH:f.height,
+      fps:profile.fps||60,
+      bitrate,
+      paused:this.videoBackpressure,
+      key:!!key
+    })
+  }
   async hear(ready){
     if(this.hearing||this.tap||this.closed)return
     this.hearing=true
@@ -508,9 +592,35 @@ class BrowserTab {
         this.audioSeq=(this.audioSeq+1)>>>0
         this.packet(kind,body,this.audioSeq,this.hostStamp(wall))
       }
-      tap.onend=()=>{if(this.tap===tap)this.tap=null;tap.close()}
+      tap.onvideo=(wall,body)=>{
+        this.lastWebcodecsAt=performance.now()
+        if(this.display?.screencasting)this.display.pauseScreencast()
+        const sock=this.owner.videoWs?.readyState===1?this.owner.videoWs:this.owner.ws
+        const maxBuf=this.owner.videoWs?.readyState===1?8388608:786432
+        const congested=sock.bufferedAmount>maxBuf
+        if(congested!==this.videoBackpressure){
+          this.videoBackpressure=congested
+          this.syncVideoTap(false)
+        }
+        // Never drop an already-encoded H.264/VP9 delta packet on TCP; pause input upstream instead!
+        this.videoSeq=(this.videoSeq+1)>>>0
+        this.packet('H',body,this.videoSeq,this.hostStamp(wall))
+      }
+      tap.onstill=()=>{
+        if(this.foreground&&!this.direct&&!this.owner.hidden&&this.lastURL){
+          this.display?.sharpen()
+        }
+      }
+      tap.onfallback=()=>{
+        this.lastWebcodecsAt=0
+        if(this.foreground&&!this.direct&&!this.owner.hidden&&this.lastURL&&this.display?.running&&!this.display.png){
+          this.display.recast()
+        }
+      }
+      tap.onend=()=>{if(this.tap===tap)this.tap=null;this.lastWebcodecsAt=0;tap.close()}
       this.tap=tap
       this.listen()
+      this.syncVideoTap(true)
     }finally{this.hearing=false}
   }
   run(name,...args){

@@ -425,3 +425,117 @@ test('Silent video is paced evenly through network jitter, and touch shows pictu
     assert.equal(player.observeVideo(50000+120*33,now+=5),false)
   }finally{performance.now=real}
 })
+
+test('Dedicated /video lane streams every frame through 96-frame BDP ring queue without dropping frames on VPN jitter',async t=>{
+  const videoSent=[]
+  const ws={readyState:1,bufferedAmount:0}
+  const videoWs={readyState:1,bufferedAmount:0}
+  const owner={hd:true,target:1080,lastInput:-Infinity,profile:profiles.ultra,ws,videoWs}
+  const tab={cdp:{on(){},async send(){}},foreground:true,audioActive:true,owner,packet:(_k,v,_s)=>videoSent.push(v)}
+  const d=new Display(tab)
+  t.after(()=>d.stop())
+  d.running=true
+  d.motion()
+
+  // Simulate a 200 ms VPN burst where 24 consecutive 60fps frames are produced before ACKs return!
+  // Unlike the old 1-frame overwrite + 2-inFlight choke, the dedicated lane queues and sends all 24 in exact order!
+  for(let i=1;i<=24;i++)d.queue('frame-'+i,1000+i*16)
+  assert.equal(videoSent.length,24,'Dedicated /video BDP window dispatches all 24 consecutive frames immediately')
+  assert.deepEqual(videoSent,Array.from({length:24},(_,i)=>'frame-'+(i+1)))
+
+  // Even when 40 more frames arrive while 32 are already in flight, the 96-frame ring holds EVERY frame until ACKs arrive!
+  for(let i=25;i<=52;i++)d.queue('frame-'+i,1000+i*16)
+  assert.equal(videoSent.length,32,'Caps in-flight at 32 while holding remaining 20 frames in lossless FIFO ring')
+  assert.equal(d.frameQueue.length,20)
+  for(let s=1;s<=25;s++)d.ack(s)
+  assert.equal(videoSent.length,52,'Every buffered frame drains in exact order with zero dropped frames')
+  assert.equal(videoSent[51],'frame-52')
+  assert.equal(owner.target,1080,'No false congestion resolution downgrade during high-RTT VPN burst')
+})
+
+test('Server /video WebSocket authenticates session token and routes compact 9-byte binary ACKs',async t=>{
+  let attachedVideo=null
+  const acked=[]
+  const resume='r'.repeat(48)
+  const app=createHost({makeSession:ws=>({
+    resume,
+    async start(){ws.send(JSON.stringify({type:'ready',resume}))},
+    attachVideo(vws){attachedVideo=vws},
+    detachVideo(vws){if(attachedVideo===vws)attachedVideo=null},
+    receive(m){if(m.type==='ack')acked.push([m.tab,m.serial])},
+    async close(){}
+  })})
+  t.after(()=>app.stop())
+  app.server.listen(0,'127.0.0.1')
+  await once(app.server,'listening')
+  const host='127.0.0.1:'+app.server.address().port
+  const {WebSocket}=await import('ws')
+
+  const liveWs=new WebSocket('ws://'+host+'/live',{origin:'http://'+host})
+  await once(liveWs,'open')
+  liveWs.send(JSON.stringify({type:'hello'}))
+  await new Promise(done=>liveWs.on('message',d=>{if(JSON.parse(d).type==='ready')done()}))
+
+  const vidWs=new WebSocket('ws://'+host+'/video',{origin:'http://'+host})
+  await once(vidWs,'open')
+  const readyMsg=once(vidWs,'message')
+  vidWs.send(JSON.stringify({type:'video',resume}))
+  assert.equal(JSON.parse((await readyMsg)[0]).type,'videoReady')
+  assert(attachedVideo,'Session bound dedicated /video WebSocket')
+
+  // Send compact 9-byte binary ACK [65, tab=3, serial=99]
+  const ack=Buffer.alloc(9)
+  ack[0]=65;ack.writeUInt32BE(3,1);ack.writeUInt32BE(99,5)
+  vidWs.send(ack)
+  await new Promise(r=>setTimeout(r,25))
+  assert.deepEqual(acked,[[3,99]])
+  vidWs.close();liveWs.close()
+})
+
+test('4-way parallel ImageBitmap decoder preserves strict frame order and instant replay replays downloaded frames',async()=>{
+  const drawn=[]
+  const player=new Player(
+    {width:0,height:0,getContext:()=>({drawImage:img=>drawn.push(img.id),clearRect(){}})},
+    ()=>{},
+    ()=>{}
+  )
+  player.setSmooth(true)
+  player.scheduleRender=()=>{}
+  let now=5000
+  const realNow=performance.now
+  performance.now=()=>now
+  try{
+    // Make odd frames decode slower than even frames to prove out-of-order worker completion stays strictly ordered!
+    player.decode=async blob=>{
+      const id=new Uint8Array(await blob.arrayBuffer())[0]
+      if(id%2===1)await new Promise(r=>setTimeout(r,10))
+      else await new Promise(r=>setTimeout(r,1))
+      return {id,width:16,height:16}
+    }
+    for(let i=1;i<=12;i++){
+      now=5000+i*20
+      player.packet(makePacket('J',1,i,1000+i*20,Uint8Array.of(i)),1)
+      await new Promise(r=>setTimeout(r,14))
+      player.renderTick()
+    }
+    for(let step=0;step<14;step++){
+      now+=20
+      await new Promise(r=>setTimeout(r,4))
+      player.renderTick()
+    }
+    assert(drawn.length>=8,`Expected smooth every-frame presentation, got ${JSON.stringify(drawn)}`)
+    for(let i=1;i<drawn.length;i++){
+      assert(drawn[i]>drawn[i-1],`Out-of-order frame presentation: ${JSON.stringify(drawn)}`)
+    }
+    assert(player.canReplay(),'Downloaded frames are available in local instant-replay ring')
+    const countBeforeReplay=drawn.length
+    assert(player.replay(5),'Instant replay starts from downloaded ring')
+    assert.equal(player.replaying,true)
+    player.stopReplay(true)
+    assert.equal(player.replaying,false)
+    assert(drawn.length>=countBeforeReplay)
+  }finally{
+    performance.now=realNow
+    player.clear()
+  }
+})

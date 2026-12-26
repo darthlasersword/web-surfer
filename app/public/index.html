@@ -134,6 +134,7 @@
   <hr>
   <button id="pdf"><svg><use href="#sheet"/></svg>Save as PDF</button>
   <button id="shot"><svg><use href="#camera"/></svg>Save screenshot</button>
+  <button id="replay"><svg><use href="#again"/></svg><span>Replay last 5s</span><kbd>Alt+R</kbd></button>
   <button id="sound"><svg><use href="#volume"/></svg><span>Mute audio</span></button>
   <button id="kb"><svg><use href="#keyboard"/></svg>Show keyboard</button>
   <button id="shrink"><svg><use href="#down"/></svg>Shrink bar to a circle</button>
@@ -184,7 +185,8 @@
   </div>
   <h3>Picture</h3>
   <div class="group">
-    <label><svg><use href="#sliders"/></svg><span>Quality<small>Data saver suits slow connections. Compatibility fixes odd colors</small></span><select id="quality" aria-label="Streaming quality"><option value="auto">Balanced</option><option value="fast">Data saver</option><option value="clear">High</option><option value="safe">Compatibility</option></select></label>
+    <label><svg><use href="#sliders"/></svg><span>Quality<small>Ultra streams every frame at peak bitrate. Compatibility fixes odd colors</small></span><select id="quality" aria-label="Streaming quality"><option value="ultra">Ultra (60 fps)</option><option value="auto">Balanced</option><option value="fast">Data saver</option><option value="clear">High</option><option value="safe">Compatibility</option></select></label>
+    <button id="smooth" role="switch" aria-checked="true"><svg><use href="#clock"/></svg><span>Smooth video buffer<small>Downloads every frame ahead for stutter-free VPN playback &amp; replay</small></span><i class="switch" aria-hidden="true"></i></button>
     <button id="hd" role="switch" aria-checked="false"><svg><use href="#expand"/></svg><span>Adaptive 1080p<small>Fits the screen and adjusts to your connection</small></span><i class="switch" aria-hidden="true"></i></button>
     <button id="gpu" role="switch" aria-checked="false"><svg><use href="#chip"/></svg><span>Hardware acceleration<small>Uses the PC’s graphics card. Restarts the browser</small></span><i class="switch" aria-hidden="true"></i></button>
   </div>

@@ -32,13 +32,12 @@ Start on your PC
    use, skip this step and follow the Tailscale steps below.
 4. Keep the command window open and the PC awake.
 
-The package includes ungoogled-chromium, Node.js and the app dependencies.
+The package includes Thorium (AVX2 build), Node.js and the app dependencies.
 No host browser installation, npm command or first-run download is needed.
 Web Surfer starts the bundled browser on demand in headless mode. It never
 asks Windows to open your default browser. Each session gets a separate
-temporary profile. The background processes may appear as “chrome.exe” in
-Task Manager. That is the executable name used by ungoogled-chromium.
-Use the launcher at the top of this folder, not chrome.exe itself.
+temporary profile. The background processes may appear as “thorium.exe” in
+Task Manager. Use the launcher at the top of this folder, not thorium.exe itself.
 
 Moving from the earlier Web Surfer
 
@@ -119,6 +118,7 @@ Shortcuts
   Ctrl+R  Reload               F3      Next match (Shift for previous)
   Ctrl+J  Downloads            Ctrl+H  History (not on a Mac)
   Ctrl and + - 0  Zoom         Alt+Left, Alt+Right  Back and forward
+  Alt+R   Replay last 5s
 
 Use Command instead of Ctrl on a Mac. Ctrl with the wheel, or two fingers on
 a touch screen, also zooms. Zoom is remembered for each site.
@@ -159,12 +159,15 @@ bar to the circle. Swiping scrolls the page as if you were touching it, and a
 flick keeps gliding. Touch the page to stop it.
 Tap a text field and use the keyboard button or Menu, then “Show keyboard.”
 
-The viewer sends complete images of the active page. Balanced is the default.
-For slower connections, choose “Data saver” in Settings > Quality. “High” uses
-more bandwidth. If pages look green, doubled, striped or frozen, select
-“Compatibility” for lossless PNG screenshots at a lower frame rate.
-Hardware acceleration is off by default. Changing it in Settings restarts the
-session and closes open tabs.
+Web Surfer streams 60 fps hardware WebCodecs H.264 video over a dedicated lane
+and snaps to a sharp still image whenever motion stops. Balanced is the default.
+Choose “Ultra (60 fps)” for maximum bitrate, “High” for extra detail, or “Data
+saver” for slower connections. “Smooth video buffer” is on by default: it
+downloads every frame ahead for stutter-free VPN playback and lets you replay
+the last 5 seconds locally with Alt+R or Menu > “Replay last 5s.” If pages look
+green, doubled, striped or frozen, select “Compatibility” for lossless PNG
+screenshots. Hardware acceleration is on by default. Changing it in Settings
+restarts the session and closes open tabs.
 The host pauses image and sound delivery while the viewer is hidden.
 Pages can keep running on the host during that time.
 
@@ -274,7 +277,7 @@ you need remote access.
 
 Updates and credits
 
-This build contains ungoogled-chromium 158.0.8127.107-1.1 for Windows x64.
+This build contains Thorium 159.0.8154.74 (AVX2) for Windows x64.
 It is pinned to this version and does not update itself. Keep the bundle
 current by replacing it with an updated Web Surfer package when available.
 The release URL and the SHA-256 hashes of the bundled files are recorded in
@@ -283,14 +286,15 @@ app/bundle.json. The browser files are unchanged from the upstream release.
 The app folder includes the readable JavaScript source, local web assets,
 tests and pinned npm dependencies. The Windows runtime is Node.js 24.24.0 x64.
 Its license is in app/runtime. Playwright Core and ws include their licenses.
-The app/licenses folder contains notices for Chromium, ungoogled-chromium,
+The app/licenses folder contains notices for Chromium, Thorium,
 Inter and Simple Icons. Shortcut marks belong to their respective owners.
 Web Surfer is independent of those services.
 
 References
 
+https://thorium.rocks
 https://tailscale.com/docs/features/tailscale-serve
 https://tailscale.com/docs/reference/tailscale-cli/serve
 https://support.google.com/youtube/answer/171780
 https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
-https://github.com/ungoogled-software/ungoogled-chromium-windows/releases/tag/158.0.8127.107-1.1
+https://github.com/gz83/thorium/releases/tag/M159.0.8154.74

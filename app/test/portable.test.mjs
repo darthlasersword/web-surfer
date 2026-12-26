@@ -5,14 +5,14 @@ import {basename, normalize, join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {readFileSync, mkdtempSync, rmSync} from 'node:fs'
 import childProcess from 'node:child_process'
-import {bundledBrowser, verifyBundle, release} from '../bundle.mjs'
+import {bundledBrowser, verifyBundle, release, engine} from '../bundle.mjs'
 import {BrowserSession} from '../browser.mjs'
 
-test('Portable ungoogled-chromium ' + release + ' and included Node.js pass integrity checks',async()=>{
+test('Portable ' + engine + ' ' + release + ' and included Node.js pass integrity checks',async()=>{
   const count=await verifyBundle()
   assert(count>5)
   const exe=bundledBrowser()
-  assert.equal(exe,fileURLToPath(new URL('../ungoogled-chromium/chrome.exe',import.meta.url)))
+  assert.equal(exe,fileURLToPath(new URL('../thorium/thorium.exe',import.meta.url)))
   const file=readFileSync(exe)
   assert.equal(file.toString('ascii',0,2),'MZ')
   const pos=file.readUInt32LE(0x3c)

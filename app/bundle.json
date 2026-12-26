@@ -1,91 +1,133 @@
 {
-  "version": "158.0.8127.107-1.1",
-  "source": "https://github.com/ungoogled-software/ungoogled-chromium-windows/releases/download/158.0.8127.107-1.1/ungoogled-chromium_158.0.8127.107-1.1_windows_x64.zip",
-  "archiveSha256": "962185d5444fd0fa852b0d4ccbf1773a55c1797394621c087c85464cfc7b3cb4",
+  "engine": "Thorium AVX2",
+  "version": "159.0.8154.74",
+  "source": "https://github.com/gz83/thorium/releases/download/M159.0.8154.74/Thorium_AVX2_159.0.8154.74.zip",
+  "homepage": "https://thorium.rocks",
+  "archiveSha256": "939351347d9833abd79dfd21f2a299a3367960f97dbde5921af0a60209e49750",
   "files": {
-    "ungoogled-chromium/chrome.exe": [
-      4094464,
-      "8fd888198567263eeadd2374fc25e79bfd36b621c3cac4d8e3aa34e3aa7efc0e"
+    "thorium/thorium.exe": [
+      4800512,
+      "1df29296b3644e5eedda6e706acbd53e83c239a15a9523b767c5cd4c7e1f9af4"
     ],
-    "ungoogled-chromium/chrome.dll": [
-      308944384,
-      "df014d88cdd1c30fffd67a19410a7af72f3a06f4737485564a2316b4dce20613"
+    "thorium/thor_ver": [
+      9,
+      "9a0e45a1b167a77515e5af8314fca7267d668ac211355db2e1441f0c0bbdd7fe"
     ],
-    "ungoogled-chromium/chrome_elf.dll": [
-      2799104,
-      "6dc2bd46b06d8e1c135677dba213a624e60f39dc2021b9ee479503b7675909f3"
+    "thorium/159.0.8154.74/159.0.8154.74.manifest": [
+      218,
+      "b67aa2e576e66424cba7e75f4d4954ce19aa3458636a7606bf88ca3a12cbf784"
     ],
-    "ungoogled-chromium/chrome_wer.dll": [
-      110592,
-      "355c5b4ae870cb12057df31e16ece03cba1e95237a8286755f78536a48e2d48f"
+    "thorium/159.0.8154.74/chrome.dll": [
+      332097536,
+      "156df226f35afd37fe52878138ad96c9ae9e6f9f2586210ddc50c299b1b838a6"
     ],
-    "ungoogled-chromium/158.0.8127.107.manifest": [
-      228,
-      "aa285bed4c38203c5143dd9fca4338a55ac3276140f1d8f31376a22fb9b348c8"
+    "thorium/159.0.8154.74/chrome_elf.dll": [
+      3187200,
+      "d9a5e041f997ee157387aff219d9b33e9fb8ebdec313317daf1f6fd4f7f7cd36"
     ],
-    "ungoogled-chromium/chrome_100_percent.pak": [
-      561108,
-      "a41791cd1c829fe216fb82e290e026b5a62194fa0a324e9d9d985bf79ce6d1bc"
+    "thorium/159.0.8154.74/chrome_wer.dll": [
+      115200,
+      "fada27b20dc0a633ac708636ba6c4f9a3a856553a3df378290678030e5770f88"
     ],
-    "ungoogled-chromium/chrome_200_percent.pak": [
-      905070,
-      "33dbd152c78643e3d5b0cc7f6145691d05260526c42e3db706ec71b2eb1b3890"
+    "thorium/159.0.8154.74/chrome_100_percent.pak": [
+      3673390,
+      "d7f46aead354c1f06d6b5be1420ed5ed2a92a182672cf204e1735b981b2a6d8b"
     ],
-    "ungoogled-chromium/First Run": [
-      8,
-      "839adbaaca1c43dd4575c502ada96ebb4651f1a69b6fc5e42679beb47584181e"
+    "thorium/159.0.8154.74/chrome_200_percent.pak": [
+      4104130,
+      "fc6a9a54a3e7747e32b0524b0b7afa6625e150812bd8e85a57db38e75ba16085"
     ],
-    "ungoogled-chromium/icudtl.dat": [
-      10824576,
-      "e1ed8f674bb8449731b79cae956042da59f9ecbd37c8d3f86586a22b4836e5b2"
+    "thorium/159.0.8154.74/ui_resources_100_percent.pak": [
+      16949,
+      "a7f7bf141a88fc6644b720b0ad777f476b0f7bf71b07d9919542aaf54f41f480"
     ],
-    "ungoogled-chromium/v8_context_snapshot.bin": [
-      710552,
-      "63964d75191728125efd1cbe167e29c8ff1120480b75c63b99e8d987d8de45b3"
+    "thorium/159.0.8154.74/icudtl.dat": [
+      10686384,
+      "eccdb4c815b98d90dba72c85f156ca3ced5a2625923655f50d8702217951d15c"
     ],
-    "ungoogled-chromium/locales/en-US.pak": [
-      523967,
-      "7d5a69aa9fdef5f27bb197723cb5c4d27c4be15288de60ace16f8ca006197dbb"
+    "thorium/159.0.8154.74/v8_context_snapshot.bin": [
+      714024,
+      "49af8ecd5a14ad5879876217095e18272e74e1dc0131418ae6699b17bba40bbe"
     ],
-    "ungoogled-chromium/resources.pak": [
-      26198194,
-      "7d9ec5044797052fb6e2df6e920f9b1a3c35664d4ba4844bf174bbec97041557"
+    "thorium/159.0.8154.74/resources.pak": [
+      29308060,
+      "5b692e0617139d8a8ebe388a66d5e9af8660eaf81d61b2469e5b52fd1e488e7e"
     ],
-    "ungoogled-chromium/d3dcompiler_47.dll": [
-      4753904,
-      "3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914"
+    "thorium/159.0.8154.74/d3dcompiler_47.dll": [
+      4753864,
+      "f5c95e919b4ffa1ac71049cd45b9f986d2965e6888395ca2806337985334fa56"
     ],
-    "ungoogled-chromium/libEGL.dll": [
-      448512,
-      "4f855afd4595fc979ee19080da02565d3caa086436b23687703b34f689cb4465"
+    "thorium/159.0.8154.74/dxcompiler.dll": [
+      25182720,
+      "fd2f83fcd7336b89417a20ba1c55039bdeff83ef80a667b695e40e4c1818db45"
     ],
-    "ungoogled-chromium/libGLESv2.dll": [
-      448512,
-      "713410f4891153decd127b9fbc0a95cec0e668e0d0c5cc6aaf00c0b23d645af5"
+    "thorium/159.0.8154.74/vulkan-1.dll": [
+      1009664,
+      "3e92bdc122be82095cc65972ac7fbf88605ae75b60dce7f6ae5fdb335cbe2c17"
     ],
-    "ungoogled-chromium/vulkan-1.dll": [
-      974336,
-      "4fc521bbaf74bfedd10c3176a0afb62907fb6ae73b47abbd89e8e7d3fb31e133"
+    "thorium/159.0.8154.74/vk_swiftshader.dll": [
+      6445568,
+      "a1533fb303606d2905b000ac9c112fb041ad5895ed257902c594e3e700acdfbc"
     ],
-    "ungoogled-chromium/dxcompiler.dll": [
-      26084352,
-      "94bb48ff6b48a6cf46e373a2a3424ec6870dc57ab9443940db2eb55cfd7133da"
-    ],
-    "ungoogled-chromium/vk_swiftshader.dll": [
-      5418496,
-      "a6b8a47fb5a6223bf4d3357c24e8231420cd65aece71cf01736376b5244eeb88"
-    ],
-    "ungoogled-chromium/vk_swiftshader_icd.json": [
+    "thorium/159.0.8154.74/vk_swiftshader_icd.json": [
       106,
       "32d83ff113fef532a9f97e0d2831f8656628ab1c99e9060f0332b1532839afd9"
     ],
-    "ungoogled-chromium/IwaKeyDistribution/iwa-key-distribution.pb": [
+    "thorium/159.0.8154.74/eventlog_provider.dll": [
+      6144,
+      "36e304ae448abceb7eae690dd29c65d6bc17c14e54490c106e14cff24e86051d"
+    ],
+    "thorium/159.0.8154.74/Locales/en-US.pak": [
+      603157,
+      "09ddc368957d4da26322a0ec57ce6cfb66afe37a721aed0ea3e3f7848e235b6a"
+    ],
+    "thorium/159.0.8154.74/Locales/en-US_FEMININE.pak": [
+      18,
+      "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51"
+    ],
+    "thorium/159.0.8154.74/Locales/en-US_MASCULINE.pak": [
+      18,
+      "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51"
+    ],
+    "thorium/159.0.8154.74/Locales/en-US_NEUTER.pak": [
+      18,
+      "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51"
+    ],
+    "thorium/159.0.8154.74/IwaKeyDistribution/iwa-key-distribution.pb": [
       3917,
       "274f2cc20e5627c35d54cef0b5798f0a43bbc560fd52aa61a044a518c881a7d6"
     ],
-    "ungoogled-chromium/IwaKeyDistribution/manifest.json": [
+    "thorium/159.0.8154.74/IwaKeyDistribution/manifest.json": [
       115,
       "313d7ea9fb517aea7819f0f70ad56a26a7410cae164433ce80f9e88c5be4379c"
+    ],
+    "thorium/159.0.8154.74/MEIPreload/manifest.json": [
+      238,
+      "44844cf3dde6e80087ae0e6bf0d9326d7ef7d23326d24ac83af0850be26923d2"
+    ],
+    "thorium/159.0.8154.74/MEIPreload/preloaded_data.pb": [
+      8254,
+      "c6070a157b4e28d16fbccbd233e93846ddb070c85e1a1bc64469b7a5f1424fad"
+    ],
+    "thorium/159.0.8154.74/ClearKeyCdm/_platform_specific/win_x64/clearkeycdm.dll": [
+      11743744,
+      "9c7830b54dd2da3b2789cdc72e047efcd3d618543d2d0a155733c5109b20210c"
+    ],
+    "thorium/159.0.8154.74/WidevineCdm/LICENSE": [
+      473,
+      "20de375707692099b3132084695377ce5fec0aec05813dedcce094b8eda44386"
+    ],
+    "thorium/159.0.8154.74/WidevineCdm/manifest.json": [
+      373,
+      "ee21b661a94aa6ff099550a144b120ae5ebb97237cfb916af663224830b1f48d"
+    ],
+    "thorium/159.0.8154.74/WidevineCdm/_platform_specific/win_x64/widevinecdm.dll": [
+      22685848,
+      "f1216e26ee8c27f938d7722427d29f190e569ed83d0ba16ea872cae684b97602"
+    ],
+    "thorium/159.0.8154.74/WidevineCdm/_platform_specific/win_x64/widevinecdm.dll.sig": [
+      1427,
+      "c5f50bed6afd38490baca2ce8e8fdd1a39849c9f0dc06478a8a2e9226526607b"
     ],
     "runtime/node.exe": [
       91081032,

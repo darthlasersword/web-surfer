@@ -5,8 +5,10 @@ import {join} from 'node:path'
 
 const app = fileURLToPath(new URL('.', import.meta.url))
 const manifest = JSON.parse(readFileSync(new URL('./bundle.json', import.meta.url), 'utf8'))
-const entry = 'ungoogled-chromium/chrome.exe'
 export const release = manifest.version
+export const engine = manifest.engine || 'Thorium AVX2'
+const entry = 'thorium/thorium.exe'
+const verDir = 'thorium/' + release + '/'
 
 export class BundleError extends Error {
   constructor(file) {
@@ -17,19 +19,19 @@ export class BundleError extends Error {
 function checkFile(name) {
   const path = join(app, name)
   const info = lstatSync(path, {throwIfNoEntry: false})
-  if (!info?.isFile() || info.size !== manifest.files[name][0]) throw new BundleError(name)
+  if (!info?.isFile() || info.size !== manifest.files[name]?.[0]) throw new BundleError(name)
   return path
 }
 
-// The only supported host browser is the portable build shipped alongside this file.
+// The only supported host browser is the portable Thorium build shipped alongside this file.
 export function bundledBrowser() {
-  const root = lstatSync(join(app, 'ungoogled-chromium'), {throwIfNoEntry:false})
-  if (!root?.isDirectory()) throw new BundleError('ungoogled-chromium')
+  const root = lstatSync(join(app, 'thorium'), {throwIfNoEntry:false})
+  if (!root?.isDirectory()) throw new BundleError('thorium')
   const exe = checkFile(entry)
   const hash = createHash('sha256').update(readFileSync(exe)).digest('hex')
   if (hash !== manifest.files[entry][1]) throw new BundleError(entry)
-  for (const name of ['chrome.dll', 'chrome_elf.dll', 'icudtl.dat', 'resources.pak', 'v8_context_snapshot.bin']) {
-    checkFile('ungoogled-chromium/' + name)
+  for (const name of [release + '.manifest', 'chrome.dll', 'chrome_elf.dll', 'icudtl.dat', 'resources.pak', 'v8_context_snapshot.bin']) {
+    checkFile(verDir + name)
   }
   return exe
 }

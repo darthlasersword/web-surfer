@@ -2,7 +2,7 @@
 // Handles 48 kHz -> device sampleRate conversion, micro-time-scaling for VPN jitter/clock skew,
 // click-free underrun fades, crossfaded burst trims, and exact host-timestamp playhead reporting.
 const SRC_RATE = 48000
-const CAP = 72000 // 1.5 s stereo ring buffer at 48 kHz
+const CAP = 240000 // 5.0 s stereo ring buffer at 48 kHz for deep VPN buffering & smooth replay
 const FADE_SAMPLES = 240 // 5 ms fade-in / fade-out
 const XFADE_SAMPLES = 480 // 10 ms crossfade on extreme burst trims
 const MOD32 = 4294967296
@@ -57,11 +57,11 @@ class SurferAudio extends AudioWorkletProcessor {
       return
     }
     if (m.type === 'target') {
-      if (Number.isFinite(m.targetMs)) this.targetMs = Math.max(36, Math.min(480, m.targetMs))
+      if (Number.isFinite(m.targetMs)) this.targetMs = Math.max(36, Math.min(1200, m.targetMs))
       return
     }
     if (m.type !== 'chunk') return
-    if (Number.isFinite(m.targetMs)) this.targetMs = Math.max(36, Math.min(480, m.targetMs))
+    if (Number.isFinite(m.targetMs)) this.targetMs = Math.max(36, Math.min(1200, m.targetMs))
 
     const {stamp, samples, left, right, silent} = m
     if (!samples || samples <= 0) return
@@ -75,7 +75,8 @@ class SurferAudio extends AudioWorkletProcessor {
       this.xfadeLen = 0
     } else {
       const gapMs = signedDelta(stamp, this.expectedStamp)
-      if (gapMs > 300 || gapMs < -120) {
+      const maxGap = this.targetMs >= 160 ? 650 : 300
+      if (gapMs > maxGap || gapMs < -140) {
         // Large discontinuity (seek, resume after pause, or extreme VPN outage).
         this.readPos = 0
         this.writePos = 0
@@ -110,13 +111,13 @@ class SurferAudio extends AudioWorkletProcessor {
     }
     this.expectedStamp = (stamp + samples * (1000 / SRC_RATE)) % MOD32
     this.hasExpected = true
-    const wasIdle=this.state==='idle'
+    const wasIdle = this.state === 'idle'
     if (this.state === 'idle') this.state = 'buffering'
     if (wasIdle) this.emitClock(true)
 
-    // Safety valve: if a huge VPN burst dumped > 680 ms (or target + 360 ms), smoothly crossfade-trim.
+    // Safety valve: scale burst headroom cleanly with targetMs (up to ~1.8 s on high-jitter VPNs).
     const bufferedMs = (this.writePos - this.readPos) * (1000 / SRC_RATE)
-    const hardLimit = Math.max(this.targetMs + 360, 680)
+    const hardLimit = Math.max(this.targetMs + 560, 680)
     if (this.state === 'playing' && bufferedMs > hardLimit) {
       this.trimTo(Math.round(this.targetMs * (SRC_RATE / 1000)))
     }
@@ -193,7 +194,7 @@ class SurferAudio extends AudioWorkletProcessor {
   }
 
   emitClock(force = false) {
-    if (!force && ++this.reportTick < 6) return
+    if (!force && ++this.reportTick < 5) return
     this.reportTick = 0
     const stamp = this.playheadStamp()
     if (stamp === null) return
@@ -218,7 +219,7 @@ class SurferAudio extends AudioWorkletProcessor {
     const bufferedMs = Math.max(0, avail * (1000 / SRC_RATE))
 
     if (this.state === 'buffering') {
-      const startMs = Math.min(300, Math.max(24, this.targetMs * 0.72))
+      const startMs = Math.min(480, Math.max(24, this.targetMs * 0.72))
       if (bufferedMs >= startMs) {
         this.state = 'playing'
         this.fadingIn = true

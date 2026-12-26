@@ -30,7 +30,7 @@ export function size(w, h, maxWidth = 1920, hd = false, target = 1080) {
   if(hd){
     const {width,height}=layout(w,h)
     const scale=Math.min(target/Math.min(width,height),3840/Math.max(width,height),5)
-    return {width:Math.max(1,Math.round(width*scale)),height:Math.max(1,Math.round(height*scale))}
+    return {width:2*Math.max(1,Math.round(width*scale/2)),height:2*Math.max(1,Math.round(height*scale/2))}
   }
   w = Math.max(240, Math.min(8000, Number(w) || 1280))
   h = Math.max(160, Math.min(8000, Number(h) || 720))

@@ -3,7 +3,7 @@ const mac=/Mac|iPhone|iPad/.test(globalThis.navigator?.platform||'')
 export function controls(canvas,keys,send,player,notify,transfer,{hotkey=()=>false,zoom=()=>{}}={}) {
   // Typing waits for a paste that is still uploading, so the order stays right.
   let queue=[],draining=false,at={x:0,y:0},hold
-  function type(job){player.hurry?.();queue.push(job);if(!draining)drain()}
+  function type(job){if(job?.down!==false&&job?.type!=='release')player.hurry?.();queue.push(job);if(!draining)drain()}
   async function drain(){
     draining=true
     while(queue.length){

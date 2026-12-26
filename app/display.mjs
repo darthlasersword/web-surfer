@@ -1,25 +1,34 @@
-// Every frame is an independent complete image. Never feed a shared video texture
-// to the client, or let work from the old tab paint over the new one.
+// Every frame is an independent complete image in screencast/still mode, or a sharp
+// post-motion still layered cleanly atop 60 fps WebCodecs stream frames.
 export const profiles = {
-  auto: {fps:60, max:1920, jpeg:82},
-  fast: {fps:30, max:1280, jpeg:60},
-  clear:{fps:60, max:1920, jpeg:92},
+  ultra:{fps:60, max:2560, jpeg:95, bitrate:22_000_000, bufferAll:true},
+  auto: {fps:60, max:1920, jpeg:84, bitrate:9_500_000,  bufferAll:true},
+  fast: {fps:30, max:1280, jpeg:62, bitrate:3_500_000,  bufferAll:true},
+  clear:{fps:60, max:1920, jpeg:92, bitrate:15_000_000, bufferAll:true},
   safe: {fps:15, max:1920, png:true}
 }
 const ignore=()=>{}
 // Short side and JPEG quality to use while the picture is moving. A still page
 // always gets the first one, so text is sharp as soon as it stops.
 const levels=[1080,720,480,360]
-const softest={1080:100,720:72,480:60,360:50}
+const softest={1080:100,720:76,480:64,360:52}
+const MAX_RING_FRAMES=96
 
-// Read width and height from the JPEG header. Returns null if it isn't there.
+// Read width and height from the JPEG header (either decoded Buffer or base64 string).
 function jpegSize(data){
-  const b=Buffer.from(data.slice(0,4096),'base64')
-  if(b[0]!==0xff||b[1]!==0xd8)return null
-  for(let i=2;i+8<b.length&&b[i]===0xff;i+=2+b.readUInt16BE(i+2)){
+  const b=Buffer.isBuffer(data)?data:typeof data==='string'?Buffer.from(data.slice(0,4096),'base64'):null
+  if(!b||b.length<10||b[0]!==0xff||b[1]!==0xd8)return null
+  const limit=Math.min(b.length,32768)
+  for(let i=2;i+8<limit&&b[i]===0xff;i+=2+b.readUInt16BE(i+2)){
     if(b[i+1]>=0xc0&&b[i+1]<=0xc2)return {width:b.readUInt16BE(i+7),height:b.readUInt16BE(i+5)}
   }
   return null
+}
+
+function byteSize(data){
+  if(Buffer.isBuffer(data))return data.length
+  if(typeof data==='string')return Math.round(data.length*.75)||0
+  return 0
 }
 
 export class Display {
@@ -28,19 +37,22 @@ export class Display {
     this.cdp=tab.cdp
     this.order=0
     this.pending=null
+    this.frameQueue=[]
     this.inFlight=new Map()
     this.serial=0
     this.misses=0
     this.shot=null
     this.moving=false
+    this.screencasting=false
     this.recent=[]
     this.rates=[]
     this.delivered=0
     this.trip=Infinity
     this.cdp.on('Page.screencastFrame',({sessionId,data,metadata})=>{
       this.cdp.send('Page.screencastFrameAck',{sessionId}).catch(ignore)
-      if(!this.running||this.png)return
-      const now=performance.now(),got=jpegSize(data)
+      if(!this.running||this.png||this.tab.webcodecsStreaming)return
+      const raw=typeof data==='string'?Buffer.from(data,'base64'):data
+      const now=performance.now(),got=jpegSize(raw)
       // A frame from before or during a resize must not cancel the rescue still.
       if(got&&!this.fits(got)){
         if(this.misses++<5)this.refresh()
@@ -49,13 +61,24 @@ export class Display {
       const stamp=this.tab.hostStamp
         ? this.tab.hostStamp(metadata?.timestamp*1000)
         : (()=>{const age=Date.now()-metadata?.timestamp*1000;return now-(age>0&&age<1000?age:0)})()
-      this.queue(data,stamp)
+      this.queue(raw,stamp)
     })
+  }
+  // True when a dedicated /video WebSocket lane is open so video never blocks audio/input.
+  hasDedicatedLane(){
+    const vws=this.tab.owner?.videoWs
+    return !!vws&&vws.readyState===1&&vws!==this.tab.owner.ws
+  }
+  interactive(now=performance.now()){
+    return this.scrolling||now-(this.tab.owner?.lastInput??-Infinity)<220
   }
   // The picture size for a level. The page itself keeps its size and layout.
   frame(level){
-    const v=this.tab.owner.viewport,k=Math.min(1,level/Math.min(v.width,v.height))
-    return {width:Math.round(v.width*k),height:Math.round(v.height*k)}
+    const v=this.tab.owner.viewport
+    if(!v)return {width:1920,height:1080}
+    const cap=this.tab.owner.profile?.max>1920&&level===1080?1440:level
+    const k=Math.min(1,cap/Math.min(v.width,v.height))
+    return {width:2*Math.max(1,Math.round(v.width*k/2)),height:2*Math.max(1,Math.round(v.height*k/2))}
   }
   fits(got){
     if(!this.tab.owner.viewport)return true
@@ -68,22 +91,31 @@ export class Display {
   // Under a finger, keeping up matters more than detail.
   scroll(){
     clearTimeout(this.lifted)
-    this.lifted=setTimeout(()=>{this.scrolling=false;this.recast()},1500)
+    this.lifted=setTimeout(()=>{this.scrolling=false;this.recast();this.tab.syncVideoTap?.(false)},1500)
     this.scrolling=true
     this.motion()
     this.recast()
+    this.tab.syncVideoTap?.(false)
   }
   cast(){
     const level=this.level(),f=this.frame(level)
     this.casting=level
+    this.screencasting=true
     return this.cdp.send('Page.startScreencast',{
       format:'jpeg',quality:Math.min(this.tab.owner.profile.jpeg,softest[level]),
-      maxWidth:f.width,maxHeight:f.height,everyNthFrame:1
+      maxWidth:f.width,maxHeight:f.height,everyNthFrame:1,maxFramesInFlight:16
     })
   }
-  recast(){
-    if(!this.running||this.png||this.casting===this.level())return
+  pauseScreencast(){
+    if(!this.screencasting)return
+    this.screencasting=false
+    this.casting=0
     this.cdp.send('Page.stopScreencast').catch(ignore)
+  }
+  recast(){
+    if(!this.running||this.png||this.tab.webcodecsStreaming)return
+    if(this.screencasting&&this.casting===this.level())return
+    if(this.screencasting)this.cdp.send('Page.stopScreencast').catch(ignore)
     this.cast().catch(ignore)
   }
   // Several pictures close together mean a scroll, an animation or a video.
@@ -107,6 +139,7 @@ export class Display {
     this.scrolling=this.moving=false
     this.recent=[]
     this.pending=null
+    this.frameQueue.length=0
     this.lastImage=null
     this.inFlight.clear()
     clearTimeout(this.tick)
@@ -116,7 +149,11 @@ export class Display {
     this.nextAt=0
     if(!this.running)return
     this.running=false
-    if(!this.png)await this.cdp.send('Page.stopScreencast').catch(ignore)
+    if(!this.png&&this.screencasting){
+      this.screencasting=false
+      this.casting=0
+      await this.cdp.send('Page.stopScreencast').catch(ignore)
+    }
   }
   async start(){
     if(this.running)await this.stop()
@@ -125,7 +162,8 @@ export class Display {
     this.running=true
     this.png=!!this.tab.owner.profile.png
     this.lastUpdate=0
-    if(!this.png) {
+    this.tab.syncVideoTap?.(true)
+    if(!this.png&&!this.tab.webcodecsStreaming) {
       try{
         await this.cast()
       }catch{
@@ -137,6 +175,11 @@ export class Display {
     if(this.png)this.capture(generation)
     else this.refresh()
   }
+  // Paints one crisp 4:4:4/high-Q still frame right after WebCodecs motion pauses.
+  sharpen(){
+    if(!this.running||this.png)return
+    this.capture(this.order,true)
+  }
   refresh(){
     if(!this.running||this.png)return
     // A tab can already be fully drawn at activation. Ask for a still if
@@ -147,22 +190,24 @@ export class Display {
       if(this.lastUpdate<=start && this.order===generation)this.capture(generation)
     },50)
   }
-  async capture(generation){
+  async capture(generation,sharpStill=false){
     if(!this.running || this.order!==generation)return
     await this.tab.sizing
     if(!this.running || this.order!==generation)return
     const started=performance.now()
     try{
-      const options=this.png?{format:'png'}:{format:'jpeg',quality:this.tab.owner.profile.jpeg}
+      const q=sharpStill?Math.max(94,this.tab.owner.profile.jpeg||92):this.tab.owner.profile.jpeg
+      const options=this.png?{format:'png'}:{format:'jpeg',quality:q}
       const shot=this.cdp.send('Page.captureScreenshot',{...options,fromSurface:true,captureBeyondViewport:false})
       this.shot=shot
       const {data}=await shot.finally(()=>{if(this.shot===shot)this.shot=null})
-      if(this.order===generation&&this.lastUpdate<=started&&data!==this.lastImage){
+      if(this.order===generation&&(sharpStill||this.lastUpdate<=started)&&data!==this.lastImage){
         if(this.png)this.lastImage=data
-        this.queue(data,started)
+        const raw=typeof data==='string'?Buffer.from(data,'base64'):data
+        this.queue(raw,started)
       }
     }catch{
-      if(this.order===generation&&!this.png)this.refresh()
+      if(this.order===generation&&!this.png&&!sharpStill)this.refresh()
     }
     if(this.order===generation&&this.png){
       const delay=Math.max(8,1000/this.tab.owner.profile.fps-(performance.now()-started))
@@ -171,16 +216,35 @@ export class Display {
   }
   queue(data,stamp=performance.now()){
     if(!this.running||!this.tab.foreground||this.tab.direct||this.tab.closed)return
-    if(this.moving)this.measure(performance.now(),!!this.pending)
+    const now=performance.now()
+    const dedicated=this.hasDedicatedLane()
+    // On the dedicated /video lane during non-interactive video motion, buffer EVERY frame
+    // in a FIFO ring so VPN jitter bursts never throw away intermediate video frames.
+    if(dedicated&&this.moving&&!this.png&&!this.interactive(now)&&this.tab.owner.profile?.bufferAll){
+      let dropped=false
+      if(this.frameQueue.length>=MAX_RING_FRAMES){
+        // Thin evenly from the middle rather than dropping a contiguous chunk of motion.
+        this.frameQueue.splice(this.frameQueue.length>>1,1)
+        dropped=true
+      }
+      this.measure(now,dropped)
+      this.frameQueue.push({data,stamp})
+      this.flush()
+      return
+    }
+    if(this.frameQueue.length){
+      this.frameQueue.length=0
+    }
+    if(this.moving)this.measure(now,!!this.pending)
     this.stamp=stamp
     this.pending=data
     this.flush()
   }
-  // Called for every new picture while things move. `late` means the one before
-  // it was still waiting, so the connection can't carry this size.
+  // Called for every new picture while things move. `late` means the connection genuinely
+  // couldn't carry this size, so Adaptive 1080p can step down cleanly.
   measure(now,late){
     const {owner}=this.tab
-    if(!owner.hd||owner.hidden)return
+    if(!owner.hd||owner.hidden||owner.profile?.max>1920&&!late)return
     const s=this.sample??={start:now,total:0,late:0,clean:now}
     s.total++
     if(late)s.late++
@@ -194,11 +258,13 @@ export class Display {
       owner.target=levels[at+1]
       this.sample=null
       this.recast()
+      this.tab.syncVideoTap?.(false)
     }else if(at>0&&now-s.clean>=(owner.patience||6000)){
       owner.target=levels[at-1]
       owner.raisedAt=now
       this.sample=null
       this.recast()
+      this.tab.syncVideoTap?.(false)
     }else{s.start=now;s.total=s.late=0}
   }
   ack(serial){
@@ -217,39 +283,53 @@ export class Display {
     this.delivery=null
     this.flush()
   }
-  // Pictures sent ahead of what the connection can carry only wait in line and
-  // arrive late, so keep little more than one round trip on the way.
-  room(audioOn,buffered){
-    const most=audioOn&&buffered>32768?2:4
+  // On a shared single socket, keep little more than one round trip on the way so audio isn't delayed.
+  // On the dedicated /video lane, open a full BDP window (up to 32 frames / 800 ms RTT) for 60 fps VPN throughput!
+  room(audioOn,buffered,dedicated){
+    const most=dedicated?32:(audioOn&&buffered>32768?2:4)
     if(this.inFlight.size>=most)return false
     if(!this.inFlight.size||!this.rates.length)return true
     let rate=0,waiting=0
     for(const r of this.rates)rate=Math.max(rate,r.rate)
     for(const f of this.inFlight.values())waiting+=f.size
-    return waiting<rate*(Math.min(this.trip,250)+25)
+    const horizon=dedicated?(Math.min(this.trip,800)+90):(Math.min(this.trip,250)+25)
+    return waiting<rate*horizon
   }
   flush(){
-    if(this.delivery||!this.pending||!this.running||!this.tab.foreground)return
-    const {ws,profile}=this.tab.owner
-    if(ws.readyState!==1)return
+    const hasWork=this.frameQueue.length>0||this.pending!==null
+    if(this.delivery||!hasWork||!this.running||!this.tab.foreground)return
+    const {owner}=this.tab
+    const dedicated=this.hasDedicatedLane()
+    const sock=dedicated?owner.videoWs:owner.ws
+    const {profile}=owner
+    if(!sock||sock.readyState!==1)return
     const now=performance.now()
-    for(const [serial,{time}] of this.inFlight)if(now-time>1300)this.inFlight.delete(serial)
-    const audioOn=!!this.tab.audioActive
-    const maxBuffered=audioOn?98304:524288
-    const busy=!this.room(audioOn,ws.bufferedAmount)||ws.bufferedAmount>maxBuffered
-    // Chromium already paces Balanced and High. A second timer adds jitter.
+    const expiry=dedicated?3000:1300
+    for(const [serial,{time}] of this.inFlight)if(now-time>expiry)this.inFlight.delete(serial)
+    const audioOn=!dedicated&&!!this.tab.audioActive
+    const maxBuffered=dedicated?6291456:(audioOn?98304:524288)
     const limited=this.png||profile.fps<60
-    const wait=limited?(this.nextAt||0)-now:0
-    const delay=Math.max(busy?12:0,wait)
-    if(delay>0){
-      this.delivery=setTimeout(()=>{this.delivery=null;this.flush()},Math.ceil(delay))
-      return
+    while(this.frameQueue.length>0||this.pending!==null){
+      const busy=!this.room(audioOn,sock.bufferedAmount,dedicated)||sock.bufferedAmount>maxBuffered
+      const wait=limited?(this.nextAt||0)-now:0
+      const delay=Math.max(busy?(dedicated?6:12):0,wait)
+      if(delay>0){
+        this.delivery=setTimeout(()=>{this.delivery=null;this.flush()},Math.ceil(delay))
+        return
+      }
+      let data,stamp
+      if(this.frameQueue.length>0){
+        const head=this.frameQueue.shift()
+        data=head.data;stamp=head.stamp
+      }else{
+        data=this.pending;stamp=this.stamp
+        this.pending=null
+      }
+      if(limited)this.nextAt=now+1000/profile.fps
+      this.serial=(this.serial+1)>>>0
+      this.inFlight.set(this.serial,{time:now,size:byteSize(data),delivered:this.delivered})
+      this.tab.packet(this.png?'P':'J',data,this.serial,stamp)
+      if(!this.frameQueue.length&&this.pending===null)break
     }
-    const data=this.pending
-    this.pending=null
-    if(limited)this.nextAt=now+1000/profile.fps
-    this.serial=(this.serial+1)>>>0
-    this.inFlight.set(this.serial,{time:now,size:Math.round(data.length*.75)||0,delivered:this.delivered})
-    this.tab.packet(this.png?'P':'J',data,this.serial,this.stamp)
   }
 }

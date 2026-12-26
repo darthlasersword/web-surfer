@@ -103,10 +103,57 @@ export function createHost({gate=createGate(), identify=identifyDevice, makeSess
   }
   server.on('upgrade',(req,socket,head)=>{
     const role=access(req)
-    if(req.url!=='/live'||!role){
+    if((req.url!=='/live'&&req.url!=='/video')||!role){
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return
     }
     socket.setNoDelay(true)
+    if(req.url==='/video'){
+      wss.handleUpgrade(req,socket,head,ws=>{
+        ws.on('error',()=>ws.terminate())
+        ws.alive=true
+        ws.on('pong',()=>{ws.alive=true})
+        let bound=null
+        const guard=setTimeout(()=>{if(!bound)ws.close(1008,'Idle')},15000)
+        ws.on('close',()=>{
+          clearTimeout(guard)
+          if(bound?.session.detachVideo)bound.session.detachVideo(ws)
+          bound=null
+        })
+        ws.on('message',(data,isBinary)=>{
+          if(isBinary){
+            // Compact 9-byte binary frame ack: [65 ('A'), tab:u32, serial:u32]
+            if(bound&&data.length===9&&data[0]===65){
+              bound.session.receive({type:'ack',tab:data.readUInt32BE(1),serial:data.readUInt32BE(5)})
+            }
+            return
+          }
+          let msg
+          try{msg=JSON.parse(data.toString())}catch{return ws.close(1003)}
+          if(!msg||typeof msg.type!=='string')return
+          if(msg.type==='ping'){if(ws.readyState===1)ws.send('{"type":"pong"}');return}
+          if(bound){
+            if(msg.type==='ack')bound.session.receive(msg)
+            return
+          }
+          if(msg.type!=='video'||typeof msg.resume!=='string'||msg.resume.length<40)return ws.close(1008,'Invalid')
+          const attach=deviceId=>{
+            const hit=[...live].find(e=>e.session.resume===msg.resume&&e.device===deviceId&&e.ws)
+            if(!hit||!hit.session.attachVideo){ws.close(1008,'No session');return}
+            clearTimeout(guard)
+            ws.device=deviceId
+            bound=hit
+            hit.session.attachVideo(ws)
+            if(ws.readyState===1)ws.send('{"type":"videoReady"}')
+          }
+          if(role==='local')attach(undefined)
+          else identify(req,{}).then(d=>{
+            if(!gate.allowed(d.id)){ws.close(1008,'Not allowed');return}
+            attach(d.id)
+          },()=>ws.close(1011,'Device check failed'))
+        })
+      })
+      return
+    }
     wss.handleUpgrade(req,socket,head,ws=>{
       ws.on('error',()=>ws.terminate())
       ws.alive=true
@@ -202,7 +249,7 @@ export function createHost({gate=createGate(), identify=identifyDevice, makeSess
         session.starting=session.start(msg)
         session.starting.then(()=>{mineNow.started=true},err=>{
           if(restarting||ws.readyState!==1)return
-          const message=err instanceof BundleError||err instanceof SiteError ? err.message : 'The bundled ungoogled-chromium could not start. Run Troubleshoot Web Surfer Ultra.bat on the host PC.'
+          const message=err instanceof BundleError||err instanceof SiteError ? err.message : 'The bundled Thorium browser could not start. Run Troubleshoot Web Surfer Ultra.bat on the host PC.'
           console.error('Browser startup failed.',err.message.split('\n')[0])
           ws.send(JSON.stringify({type:'fatal',message}))
           ws.close(1011,'Startup failed')

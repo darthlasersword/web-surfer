@@ -1,13 +1,14 @@
-// Attaches a private helper page to each tab and streams what the tab plays.
+// Attaches a private helper page to each tab and streams what the tab plays (sound + optional 60 fps WebCodecs video).
 import {randomBytes} from 'node:crypto'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {captureSound} from './capture.mjs'
 
 const home='https://sound.invalid/'
 const quiet=()=>{}
-// Tab capture hands over sound this many milliseconds after the page's own media
-// clock says it is heard. Taking it off keeps lips and voices together.
+// Tab capture hands over sound ~45 ms and video frames ~10 ms after the page's own media
+// clock says they occur. Taking those delays off keeps lips and voices together.
 const CAPTURE_DELAY=45
+const VIDEO_CAPTURE_DELAY=10
 // Chromium chooses which tab to capture by title. A tab wears this one only while
 // it is being attached, and it is different each time Web Surfer starts.
 export const mark='surf-'+randomBytes(12).toString('hex')
@@ -19,8 +20,9 @@ const limit=(work,ms)=>{
 }
 
 export class Sound {
-  constructor(browser,codec){
+  constructor(browser,codec,videoCodec=''){
     this.codec=codec
+    this.videoCodec=videoCodec
     this.queue=this.open(browser)
     this.queue.catch(quiet)
   }
@@ -46,7 +48,7 @@ export class Sound {
   }
   async attach(page){
     if(page.isClosed())throw Error('Tab closed')
-    const tap={onpacket:quiet,onend:quiet}
+    const tap={onpacket:quiet,onvideo:quiet,onstill:quiet,onfallback:quiet,onend:quiet,hasVideo:!!this.videoCodec}
     const helper=await this.ctx.newPage()
     try{
       await helper.goto(home)
@@ -55,20 +57,35 @@ export class Sound {
       await cdp.send('Runtime.addBinding',{name:binding})
       cdp.on('Runtime.bindingCalled',({name,payload})=>{
         if(name!==binding)return
+        const kind=payload[0]
         if(payload==='E')return tap.onend()
+        if(payload==='S')return tap.onstill()
+        if(payload==='F'){tap.hasVideo=false;return tap.onfallback()}
         const sep=payload.indexOf(':')
-        tap.onpacket(payload[0],Number(payload.slice(1,sep))-CAPTURE_DELAY,payload.slice(sep+1))
+        if(sep<0)return
+        if(kind==='H'){
+          tap.onvideo(Number(payload.slice(1,sep))-VIDEO_CAPTURE_DELAY,payload.slice(sep+1))
+          return
+        }
+        tap.onpacket(kind,Number(payload.slice(1,sep))-CAPTURE_DELAY,payload.slice(sep+1))
       })
       const run=async expression=>{
         const {exceptionDetails}=await cdp.send('Runtime.evaluate',{expression,awaitPromise:true,userGesture:true})
         if(exceptionDetails)throw Error(exceptionDetails.exception?.description||exceptionDetails.text)
       }
-      await run('globalThis.tap=('+captureSound.toString()+')('+JSON.stringify(binding)+','+JSON.stringify(this.codec)+');0')
+      await run('globalThis.tap=('+captureSound.toString()+')('+JSON.stringify(binding)+','+JSON.stringify(this.codec)+','+JSON.stringify(this.videoCodec)+');0')
       const title=await limit(page.evaluate(mark=>{const old=document.title;document.title=mark;return old},mark),2000)
       try{await limit(run('tap.start()'),4000)}
       finally{page.evaluate(([mark,title])=>{if(document.title===mark)document.title=title},[mark,title]).catch(quiet)}
-      let on=false
+      let on=false,lastVideoKey=''
       tap.use=value=>{if(on!==value){on=value;run('tap.use('+value+')').catch(quiet)}}
+      tap.setVideo=cfg=>{
+        if(!tap.hasVideo)return
+        const key=JSON.stringify(cfg)
+        if(!cfg.key&&key===lastVideoKey)return
+        lastVideoKey=key
+        run('tap.setVideo('+key+')').catch(quiet)
+      }
       tap.close=()=>helper.close().catch(quiet)
       return tap
     }catch(e){

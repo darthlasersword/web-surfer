@@ -27,9 +27,18 @@ const phone=matchMedia('(pointer:coarse) and (max-width:760px),(pointer:coarse) 
 const theme=window.surferTheme
 const tabs=new Map()
 const orb=floating($('orb'),$('orbOpen'),()=>document.body.classList.contains('small')&&phone.matches,()=>shrink(false))
-let timer,ws,active,sequence=0,ready=false,restarting=false,relaunchNotice='',gpu=!!read('gpu',false)
+let timer,ws,videoWs,active,sequence=0,ready=false,restarting=false,relaunchNotice='',gpu=!!read('gpu',true)
 let resume=read('resume','',SESSION),closedTabs=[]
-const player=new Player(screen,send)
+const ackBuf=new ArrayBuffer(9),ackView=new DataView(ackBuf)
+ackView.setUint8(0,65)
+function sendAck(tab,serial){
+  if(videoWs?.readyState===WebSocket.OPEN){
+    ackView.setUint32(1,tab,false)
+    ackView.setUint32(5,serial,false)
+    videoWs.send(ackBuf)
+  }else send({type:'ack',tab,serial})
+}
+const player=new Player(screen,send,sendAck)
 const transfer=new Transfer(send,notify)
 const input=controls(screen,$('keys'),send,player,notify,transfer,{hotkey,zoom:gesture})
 const picker=pickers(screen,send,()=>input.at)
@@ -43,13 +52,18 @@ const shelf=library({bookmarks,send,notify,
   edit:i=>edit('bookmarks',i)})
 $('quality').value=read('quality','auto')
 if(!$('quality').value)$('quality').value='auto'
-let block=!!read('block',true),hd=!!read('adaptive',true),sites=read('sites',''),wiping=false,forgetPending=false
+let block=!!read('block',true),hd=!!read('adaptive',true),smooth=!!read('smooth',true),sites=read('sites',''),wiping=false,forgetPending=false
 let darken=!!read('darken',false),engine=engines[read('engine','')]?read('engine',''):'google'
+player.setSmooth(smooth)
 const allowed=new Set(read('allow',[])),zooms=read('zooms',{})
 function switches(){
-  for(const [id,value] of Object.entries({gpu,block,hd,darken,sites:!!sites,remember:shelf.keep,dark:theme.get()==='dark'}))$(id).setAttribute('aria-checked',String(value))
+  for(const [id,value] of Object.entries({gpu,smooth,block,hd,darken,sites:!!sites,remember:shelf.keep,dark:theme.get()==='dark'}))$(id).setAttribute('aria-checked',String(value))
 }
 switches()
+$('smooth').onclick=()=>{
+  smooth=!smooth;write('smooth',smooth);player.setSmooth(smooth);switches()
+  notify(smooth?'Smooth video buffer on (downloads every frame ahead).':'Low-latency live mode on.')
+}
 $('hd').onclick=()=>{
   hd=!hd;write('adaptive',hd);switches()
   if(ready)send({type:'resize',...dimensions()})
@@ -80,7 +94,9 @@ function playerID(){
 function setMenu(open){
   $('watch').hidden=$('direct').hidden&&!playerID()
   $('watch').textContent=$('direct').hidden?'Play on this device':'Return to website'
-  $('sound').hidden=$('kb').hidden=!$('direct').hidden
+  $('sound').hidden=$('kb').hidden=$('replay').hidden=!$('direct').hidden
+  $('replay').disabled=!active?.url||!ready||!$('direct').hidden||(!player.replaying&&!player.canReplay())
+  $('replay').querySelector('span').textContent=player.replaying?'Return to live':'Replay last 5s'
   for(const id of ['findOpen','pdf','shot'])$(id).disabled=!active?.url||!ready||!$('direct').hidden
   if(open)showSite(false)
   menu.hidden=!open
@@ -337,6 +353,11 @@ window.addEventListener('keydown',e=>{
   if(!e.altKey||e.ctrlKey||e.metaKey||popup.open)return
   const k=e.key.toLowerCase()
   if(k==='t'&&e.shiftKey){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)reopen();return}
+  if(k==='r'&&!e.shiftKey){
+    e.preventDefault();e.stopImmediatePropagation()
+    if(!e.repeat)toggleReplay()
+    return
+  }
   if(!['t','w','d','1','2','3','4','5','6','7','8','9'].includes(k))return
   e.preventDefault();e.stopImmediatePropagation()
   if(e.repeat)return
@@ -353,7 +374,34 @@ let deviceHint={model:/iPad/.test(navigator.userAgent)?'iPad':/iPhone/.test(navi
 navigator.userAgentData?.getHighEntropyValues(['model','platform','platformVersion']).then(v=>{
   deviceHint={model:v.model||deviceHint.model,platform:[v.platform,v.platformVersion].filter(Boolean).join(' ')}
 }).catch(()=>{})
-function hello(){send({type:'hello',...dimensions(),device:deviceHint,quality:$('quality').value,gpu,block,allow:[...allowed],theme:theme.get(),darken,touch:coarse.matches,muted:player.muted,sites,wipe:wiping,audio:'qoa',resume:wiping?'':resume})}
+function preferredVideoCodec(){
+  return !player.webcodecsFailed&&typeof VideoDecoder==='function'&&typeof EncodedVideoChunk==='function'?'h264':''
+}
+function hello(){send({type:'hello',...dimensions(),device:deviceHint,quality:$('quality').value,gpu,block,allow:[...allowed],theme:theme.get(),darken,touch:coarse.matches,muted:player.muted,sites,wipe:wiping,audio:'qoa',video:preferredVideoCodec(),resume:wiping?'':resume})}
+function closeVideoSocket(){
+  const v=videoWs
+  videoWs=null
+  if(v)try{v.close()}catch{}
+}
+function connectVideo(token){
+  closeVideoSocket()
+  if(!token||!ws||ws.readyState!==WebSocket.OPEN)return
+  const url=new URL('/video',location.href)
+  url.protocol=location.protocol==='https:'?'wss:':'ws:'
+  const sock=videoWs=new WebSocket(url)
+  sock.binaryType='arraybuffer'
+  sock.onopen=()=>{
+    if(sock===videoWs&&sock.readyState===WebSocket.OPEN){
+      sock.send(JSON.stringify({type:'video',resume:token}))
+    }
+  }
+  sock.onmessage=e=>{
+    if(sock!==videoWs)return
+    heard=performance.now()
+    if(typeof e.data!=='string')player.packet(e.data,$('direct').hidden?active.id:0)
+  }
+  sock.onclose=()=>{if(videoWs===sock)videoWs=null}
+}
 function problem(t,message){
   t.error=message;t.loading=false;t.pending=false
   if(t===active)view()
@@ -383,10 +431,14 @@ setInterval(()=>{
   // Timers stop while a phone sleeps. Ask again before calling it dead.
   if(slept)heard=now-9000
   if(now-heard>15000)drop(ws)
-  else if(now-heard>4000)send({type:'ping'})
+  else if(now-heard>4000){
+    send({type:'ping'})
+    if(videoWs?.readyState===WebSocket.OPEN)videoWs.send('{"type":"ping"}')
+  }
 },4000)
 function connect(){
   if(ws&&ws.readyState<2)return
+  closeVideoSocket()
   clearTimeout(redial)
   ready=false;heard=0
   if(returning)away(true)
@@ -412,6 +464,7 @@ function away(on){
 }
 function lost(socket,code){
   if(ws!==socket)return
+  closeVideoSocket()
   const reached=!!heard
   transfer.token='';cancelJob();showContext();picker.close()
   limit(0)
@@ -491,6 +544,7 @@ function message(m){
       transfer.token=m.transfer;transfer.limit=m.limit
       if(wiping){send({type:'restart',wipe:true,sites});return}
       resume=m.resume;returning=true;write('resume',resume,SESSION)
+      connectVideo(resume)
       away(false)
       shelf.restore(m.downloads)
       if(forgetPending){forgetPending=false;send({type:'sites',key:''})}
@@ -515,6 +569,7 @@ function message(m){
     }
     case 'moved':
       forgetSession()
+      closeVideoSocket()
       for(const t of tabs.values())if(t.url)problem(t,'This session is open in another window. Choose “Try again” to start a new one here.')
       { const socket=ws;ws=null;ready=false;socket?.close() }
       return
@@ -656,6 +711,7 @@ function disconnect(){
   clearTimeout(redial);limit(0);tries=heard=0
   if(ready)send({type:'end'})
   forgetSession();away(false)
+  closeVideoSocket()
   const socket=ws;ws=null;socket?.close()
   transfer.token='';cancelJob();showContext()
   $('ask').hidden=true;shelf.restore([])
@@ -713,11 +769,11 @@ document.addEventListener('visibilitychange',()=>{
   if(ready)send({type:'visibility',hidden:document.hidden})
 })
 // Leaving the page keeps the session for a few minutes, in case it is only a reload.
-window.addEventListener('pagehide',()=>{stash();clearTimeout(redial);const socket=ws;ws=null;ready=false;socket?.close()})
+window.addEventListener('pagehide',()=>{stash();clearTimeout(redial);closeVideoSocket();const socket=ws;ws=null;ready=false;socket?.close()})
 window.addEventListener('pageshow',e=>{if(e.persisted&&returning)connect()})
 for(const type of ['online','focus'])window.addEventListener(type,()=>{if(returning&&!ws){failures=0;connect()}})
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&returning&&!ws){failures=0;connect()}})
-$('linkNow').onclick=()=>{failures=0;if(ws){const socket=ws;ws=null;socket.close()}connect()}
+$('linkNow').onclick=()=>{failures=0;closeVideoSocket();if(ws){const socket=ws;ws=null;socket.close()}connect()}
 $('ask').addEventListener('declined',e=>{if(e.detail.loading||!player.video)problem(e.detail,'This site needs a user name and password.')})
 $('askClose').onclick=()=>closeTab(active)
 function shortcuts(){
@@ -854,6 +910,19 @@ $('saved').onclick=()=>shelf.show('bookmarks')
 $('historyOpen').onclick=()=>shelf.show('history')
 $('downloadsOpen').onclick=()=>shelf.show('downloads')
 for(const type of ['pdf','shot'])$(type).onclick=()=>{send({type});notify(type==='pdf'?'Making a PDF…':'Taking a screenshot…')}
+function toggleReplay(){
+  if(!active?.url||!ready||!$('direct').hidden)return
+  if(player.replaying){
+    player.stopReplay(true)
+    notify('Returned to live stream.')
+    return
+  }
+  player.unlock()
+  if(player.replay(5))notify('Replaying last 5s of downloaded frames…',{label:'Live',run:()=>player.stopReplay(true)})
+  else notify('Play a moment of video first to fill the replay buffer.')
+}
+player.onreplay=on=>{if(!menu.hidden)$('replay').querySelector('span').textContent=on?'Return to live':'Replay last 5s'}
+$('replay').onclick=()=>toggleReplay()
 $('sound').onclick=()=>{
   player.mute(!player.muted)
   icon('sound',player.muted?'silent':'volume')
@@ -1147,10 +1216,10 @@ $('dark').onclick=()=>{theme.set(theme.get()==='dark'?'light':'dark');switches()
 $('darken').onclick=()=>{darken=!darken;write('darken',darken);switches();if(ready)send({type:'darken',value:darken})}
 $('remember').onclick=()=>{shelf.setKeep(!shelf.keep);switches()}
 const ctrl=isMac?'⌘':'Ctrl+'
-for(const [keys,what] of [['Alt+T','New tab'],['Alt+W','Close tab'],['Alt+Shift+T','Reopen closed tab'],['Alt+1 to 9','Go to a tab'],[ctrl+'L','Address bar'],[ctrl+'F','Find in page'],
+for(const [keys,what] of [['Alt+T','New tab'],['Alt+W','Close tab'],['Alt+Shift+T','Reopen closed tab'],['Alt+R','Replay last 5s'],['Alt+1 to 9','Go to a tab'],[ctrl+'L','Address bar'],[ctrl+'F','Find in page'],
   [ctrl+'+ / − / 0','Zoom in, out, reset'],[ctrl+'R','Reload'],...(isMac?[]:[['Alt+← / →','Back, forward'],['Ctrl+H','History']]),[ctrl+'J','Downloads']])$('keyList').append(node('dt','',keys),node('dd','',what))
 $('export').onclick=()=>{
-  const data={app:'Web Surfer',version:1,links,bookmarks,settings:{engine,darken,block,adaptive:hd,quality:$('quality').value,theme:theme.get(),allow:[...allowed],zooms}}
+  const data={app:'Web Surfer',version:1,links,bookmarks,settings:{engine,darken,block,adaptive:hd,smooth,quality:$('quality').value,theme:theme.get(),allow:[...allowed],zooms}}
   const a=node('a')
   a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
   a.download='web-surfer-backup.json';a.click()
@@ -1169,8 +1238,8 @@ $('restore').onchange=async()=>{
     if(Object.hasOwn(engines,o.engine)){engine=$('engine').value=o.engine;write('engine',engine)}
     if(Array.isArray(o.allow)){for(const h of o.allow)if(typeof h==='string')allowed.add(h);write('allow',[...allowed]);send({type:'allow',hosts:[...allowed]})}
     if(o.zooms&&typeof o.zooms==='object'){for(const [h,z] of Object.entries(o.zooms))if(z>=.25&&z<=5)zooms[h]=z;write('zooms',zooms)}
-    if(['auto','fast','clear','safe'].includes(o.quality)&&o.quality!==$('quality').value){$('quality').value=o.quality;$('quality').onchange()}
-    for(const [id,now,want] of [['darken',darken,o.darken],['block',block,o.block],['hd',hd,o.adaptive],['dark',theme.get()==='dark',o.theme&&o.theme==='dark']])if(typeof want==='boolean'&&now!==want)$(id).click()
+    if(['ultra','auto','fast','clear','safe'].includes(o.quality)&&o.quality!==$('quality').value){$('quality').value=o.quality;$('quality').onchange()}
+    for(const [id,now,want] of [['darken',darken,o.darken],['block',block,o.block],['hd',hd,o.adaptive],['smooth',smooth,o.smooth],['dark',theme.get()==='dark',o.theme&&o.theme==='dark']])if(typeof want==='boolean'&&now!==want)$(id).click()
     shortcuts();updateStar();shelf.render()
     $('settings').close();notify('Backup restored. '+added.length+(added.length===1?' bookmark':' bookmarks')+' added.')
   }catch{notify('That isn’t a Web Surfer backup.')}
